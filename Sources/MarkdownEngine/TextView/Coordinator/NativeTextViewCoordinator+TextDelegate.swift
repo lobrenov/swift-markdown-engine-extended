@@ -119,7 +119,12 @@ extension NativeTextViewCoordinator {
         // shouldChangeTextIn. Treat an in-flight undo/redo as structural when
         // it intersects an ordered run below; this preserves numbering while
         // ordinary content keystrokes retain their narrow paragraph scope.
+        #if os(iOS)
+        // Fork: UIKit's own text undo manager (see `NativeTextViewWrapperIOS`).
+        let activeUndoManager = tv.undoManager
+        #else
         let activeUndoManager = undoManagers[documentId ?? "__default__"]
+        #endif
         let isUndoRedo = activeUndoManager?.isUndoing == true
             || activeUndoManager?.isRedoing == true
             || isReplayingUndoRedo

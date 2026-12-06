@@ -116,7 +116,6 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
             onInlineSelectionChange: nil
         )
         coordinator.documentId = documentId
-        coordinator.retainUndo(for: documentId)
         coordinator.configuration = configuration
         coordinator.lastImageFingerprint = configuration.services.images.fingerprint()
         coordinator.lastWikiFingerprint = configuration.linkStyleFingerprint
@@ -283,10 +282,10 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
             if let outgoingId = coordinator.documentId {
                 coordinator.scrollOffsets[outgoingId] = textView.contentOffset.y
             }
-            coordinator.noteUndoBaseline(for: coordinator.documentId, text: textView.string)
             coordinator.noteSelection(for: coordinator.documentId, in: textView)
             coordinator.documentId = documentId
-            coordinator.retainUndo(for: documentId)
+            // Fork: typing undoes through UIKit's own manager, one for the view, so a switch starts it afresh.
+            textView.undoManager?.removeAllActions()
             coordinator.didInitialFormatting = false
             coordinator.didEnsureLayoutForCurrentDocument = false
             coordinator.resetImageEmbedState()

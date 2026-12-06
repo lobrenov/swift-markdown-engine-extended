@@ -120,7 +120,13 @@ public final class NativeTextViewCoordinator: NSObject {
     func validateUndoBaseline(_ textView: PlatformTextView) {
         let key = documentId ?? "__default__"
         guard let baseline = undoBaselines.removeValue(forKey: key) else { return }
-        if textView.string != baseline { undoManagers[key]?.removeAllActions() }
+        guard textView.string != baseline else { return }
+        #if os(iOS)
+        // Fork: UIKit's own text undo manager (see `NativeTextViewWrapperIOS`).
+        textView.undoManager?.removeAllActions()
+        #else
+        undoManagers[key]?.removeAllActions()
+        #endif
     }
 
     @Binding var text: String

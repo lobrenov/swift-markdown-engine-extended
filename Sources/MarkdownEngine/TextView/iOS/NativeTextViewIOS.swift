@@ -98,11 +98,6 @@ final class NativeTextView: UITextView {
 
     private var coordinator: NativeTextViewCoordinator? { delegate as? NativeTextViewCoordinator }
 
-    /// Each document keeps its own undo stack (see `NativeTextViewCoordinator.undoManager(forDocument:)`).
-    override var undoManager: UndoManager? {
-        coordinator.map { $0.undoManager(forDocument: $0.documentId) } ?? super.undoManager
-    }
-
     /// The caret's syntax shows only while the keyboard is up (`revealsSyntax`).
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
