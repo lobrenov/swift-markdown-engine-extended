@@ -131,6 +131,7 @@ final class TableGridView: PlatformView {
         isOpaque = false
         backgroundColor = .clear
         contentMode = .redraw
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(stripTapped(_:))))
         #endif
     }
 
@@ -252,6 +253,7 @@ final class TableGridView: PlatformView {
                                       appearance: traitCollection)
         context.restoreGState()
         drawMenuRings()
+        drawStrips(host: host)
     }
     #endif
 
@@ -279,7 +281,12 @@ final class TableGridView: PlatformView {
     func cellDidBecomeFocused(_ editor: TableCellEditor) {
         host?.focusedTableCell = editor
         host?.coalescingTableEdit = nil
+        #if os(iOS)
+        // Fork: on iOS the strips show while a cell of the table has the keyboard.
+        setStripsShown(true)
+        #else
         hideStripsWhileEditing()
+        #endif
         cellLayoutMayHaveChanged(editor)
     }
 
@@ -288,6 +295,13 @@ final class TableGridView: PlatformView {
         lastFocusedCell = CellFocus(row: editor.row, column: editor.column, selection: editor.textView.currentSelectedRange)
         host?.coalescingTableEdit = nil
         cellLayoutMayHaveChanged(editor)
+        #if os(iOS)
+        // Fork: hidden once no cell of the table has the keyboard (the next one takes it after this one lets go).
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.focusedCell == nil else { return }
+            self.setStripsShown(false)
+        }
+        #endif
     }
 
     /// Showing or hiding a cell's syntax (focus, the caret crossing a span) can change its height: lay the table out
@@ -435,7 +449,9 @@ final class TableGridView: PlatformView {
     private func cellDidChange(_ editor: TableCellEditor, text: String) {
         guard !isUpdating, let host else { return }
         needsRelayout = true
+        #if os(macOS)
         hideStripsWhileEditing()
+        #endif
         let old = table.cell(row: editor.row, column: editor.column)
         var newTable = table
         newTable.setCell(row: editor.row, column: editor.column, to: text)
