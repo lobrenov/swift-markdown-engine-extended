@@ -480,8 +480,11 @@ struct TableGridMenuTests {
         item(menu, "Align centre").action()
         #expect(h.host.string.contains(":--:"))
         #expect(h.grid.table.alignments == [.left, .center])
-        item(menu, "Insert left").action()
+        item(request(h, .column(1)).0, "Insert left").action()
         #expect(h.grid.table.header == ["h1", "", "h2"])
+        item(request(h, .column(1)).0, "Delete column").action()
+        #expect(h.grid.table.columnCount == 2)
+        // A menu opened before the table changed does nothing.
         item(menu, "Delete column").action()
         #expect(h.grid.table.columnCount == 2)
     }

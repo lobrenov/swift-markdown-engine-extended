@@ -18,10 +18,12 @@ extension NativeTextViewCoordinator {
     /// selection that lands in a table's lines any other way (Find, the slash menu's Table, a click that reached the
     /// text) gives the keyboard to the cell it falls in. At a document edge, stepping over adds a line to land on.
     func snapCaretOutOfTable(in textView: PlatformTextView) {
-        #if os(macOS)
         let selection = textView.currentSelectedRange
         guard configuration.liveTables, let native = textView as? NativeTextView, !native.hidesSyntaxUnlessFocused,
               !native.isEditingTableText, native.focusedTableCell == nil else { return }
+        #if os(iOS)
+        guard native.hasTableGrids else { return }
+        #endif
         let tokens = parsedDocument(for: textView.string).tableTokens
         guard let ordinal = tokens.firstIndex(where: {
             selection.location >= $0.range.location && NSMaxRange(selection) <= NSMaxRange($0.range)
@@ -37,8 +39,18 @@ extension NativeTextViewCoordinator {
             }
         }
         // The start of the table's first line is the spot above it: typing there goes above the table.
-        if selection.length == 0, selection.location == range.location || selection.location == native.tableStartLocation(range) { return }
+        if selection.length == 0, selection.location == range.location || selection.location == native.tableStartLocation(range) {
+            #if os(iOS)
+            // Fork: on iOS a tap beside the table lands there, where the caret is the table's height: it goes to the
+            // end of the line above, or with none into the first cell.
+            if range.location > 0 {
+                textView.setSelectedRange(NSRange(location: range.location - 1, length: 0))
+            } else {
+                native.tableGrid(ordinal: ordinal)?.focus(row: 0, column: 0, selection: NSRange(location: 0, length: 0))
+            }
+            #endif
+            return
+        }
         native.focusTableCell(ordinal: ordinal, selection: selection)
-        #endif
     }
 }

@@ -208,7 +208,6 @@ extension MarkdownStyler {
         var metaNanos: UInt64 = 0
         for (ordinal, (idx, token)) in tableIndexed.enumerated() {
             tableCount += 1
-            #if os(macOS)
             // Fork: the live grid draws the table over its hidden source; the caret never reveals it.
             if ctx.configuration.liveTables {
                 if ctx.outsideScope(token.range) { continue }
@@ -216,7 +215,6 @@ extension MarkdownStyler {
                 appendTableGrid(ordinal: ordinal, token: token, ctx: ctx, attrs: &attrs)
                 continue
             }
-            #endif
             if !ctx.activeTokenIndices.contains(idx),
                !neededLengths.contains(token.range.length) {
                 skippedCount += 1
@@ -316,7 +314,6 @@ extension MarkdownStyler {
         return attrs
     }
 
-    #if os(macOS)
     /// Fork: reserves the live grid's space on the table's first line, which the grid sits over. The height is the
     /// grid's last measured one for this table (`NativeTextView.tableGridHeights`), else the layout's estimate.
     private static func appendTableGrid(
@@ -341,7 +338,7 @@ extension MarkdownStyler {
         _ = appendRenderedStandaloneBlock(
             for: token,
             rawContent: source,
-            image: NSImage(size: bounds.size),
+            image: placeholderImage(size: bounds.size),
             imageBounds: bounds,
             paragraphSpacingBefore: ctx.baseDefaultLineHeight * 0.5,
             paragraphSpacing: ctx.baseDefaultLineHeight * 0.5,
@@ -355,7 +352,15 @@ extension MarkdownStyler {
             attrs: &attrs
         )
     }
-    #endif
+
+    /// Fork: the image a grid's reservation carries; nothing draws it.
+    private static func placeholderImage(size: CGSize) -> PlatformImage {
+        #if canImport(AppKit)
+        NSImage(size: size)
+        #else
+        UIImage()
+        #endif
+    }
 
     // MARK: - Parsing
 

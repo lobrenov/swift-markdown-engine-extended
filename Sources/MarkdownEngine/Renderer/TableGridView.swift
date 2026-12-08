@@ -2,13 +2,16 @@
 //  TableGridView.swift
 //  MarkdownEngine
 //
-//  Fork: a table as a grid of cell editors over its hidden source lines, on the Mac. The cells are the
+//  Fork: a table as a grid of cell editors over its hidden source lines. The cells are the
 //  editors; the grid draws the header fill and the borders, sizes each row to its tallest cell, and writes every
 //  change back as one splice of the lines it changes (`MarkdownTable.markdown(replacing:from:change:)`).
 //
 
-#if os(macOS)
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import MarkdownEngineSyntax
 
 /// A cell and the selection in it, to restore on undo and redo.
@@ -46,7 +49,7 @@ enum TableHandle: Equatable {
     case column(Int)
 }
 
-final class TableGridView: NSView {
+final class TableGridView: PlatformView {
     weak var host: NativeTextView?
     var ordinal: Int
     private(set) var table: MarkdownTable
@@ -99,12 +102,16 @@ final class TableGridView: NSView {
         let width: CGFloat
         let config: ConfigSignature
     }
+    #if os(macOS)
     /// Where ⌘C and ⌘X put a selected row or column.
     var pasteboard: NSPasteboard = .general
+    #endif
     /// Where the typing that `coalescingTableEdit` holds last ended, as a location in its cell.
     private var typingEnd: (row: Int, column: Int, location: Int)?
 
+    #if os(macOS)
     override var isFlipped: Bool { true }
+    #endif
 
     /// The room left of the table for the row grips, and above it for the column grips.
     static let gutter: CGFloat = 16
@@ -116,6 +123,12 @@ final class TableGridView: NSView {
         self.table = table
         layout = MarkdownStyler.TableLayout(columnWidths: [], rowContentHeights: [])
         super.init(frame: .zero)
+        #if os(iOS)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(stripTapped(_:))))
+        #endif
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -183,7 +196,9 @@ final class TableGridView: NSView {
         let size = CGSize(width: Self.gutter + layout.size.width + Self.stripReach,
                           height: Self.topMargin + layout.size.height + Self.stripReach)
         if frame.size != size { setFrameSize(size) }
+        #if os(macOS)
         updateStripToolTips()
+        #endif
         needsDisplay = true
     }
 
@@ -212,6 +227,7 @@ final class TableGridView: NSView {
         }
     }
 
+    #if os(macOS)
     override func draw(_ dirtyRect: NSRect) {
         guard let host, layout.columnWidths.isEmpty == false else { return }
         NSGraphicsContext.current?.saveGraphicsState()
@@ -224,6 +240,17 @@ final class TableGridView: NSView {
         MarkdownStyler.drawTableFrame(layout, style: host.configuration.table, theme: host.configuration.theme,
                                       appearance: effectiveAppearance)
     }
+    #else
+    override func draw(_ rect: CGRect) {
+        guard let host, layout.columnWidths.isEmpty == false, let context = UIGraphicsGetCurrentContext() else { return }
+        context.saveGState()
+        context.translateBy(x: Self.gutter, y: Self.topMargin)
+        MarkdownStyler.drawTableFrame(layout, style: host.configuration.table, theme: host.configuration.theme,
+                                      appearance: traitCollection)
+        context.restoreGState()
+        drawStrips(host: host)
+    }
+    #endif
 
     // MARK: - Focus
 
@@ -240,7 +267,7 @@ final class TableGridView: NSView {
     var focusedCell: CellFocus? {
         for row in editors {
             for editor in row where editor.textView.hasEditingFocus {
-                return CellFocus(row: editor.row, column: editor.column, selection: editor.textView.selectedRange())
+                return CellFocus(row: editor.row, column: editor.column, selection: editor.textView.currentSelectedRange)
             }
         }
         return nil
@@ -249,15 +276,27 @@ final class TableGridView: NSView {
     func cellDidBecomeFocused(_ editor: TableCellEditor) {
         host?.focusedTableCell = editor
         host?.coalescingTableEdit = nil
+        #if os(iOS)
+        // Fork: on iOS the strips show while a cell of the table has the keyboard.
+        setStripsShown(true)
+        #else
         hideStripsWhileEditing()
+        #endif
         cellLayoutMayHaveChanged(editor)
     }
 
     func cellDidResignFocus(_ editor: TableCellEditor) {
         if host?.focusedTableCell === editor { host?.focusedTableCell = nil }
-        lastFocusedCell = CellFocus(row: editor.row, column: editor.column, selection: editor.textView.selectedRange())
+        lastFocusedCell = CellFocus(row: editor.row, column: editor.column, selection: editor.textView.currentSelectedRange)
         host?.coalescingTableEdit = nil
         cellLayoutMayHaveChanged(editor)
+        #if os(iOS)
+        // Fork: hidden once no cell of the table has the keyboard (the next one takes it after this one lets go).
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.focusedCell == nil else { return }
+            self.setStripsShown(false)
+        }
+        #endif
     }
 
     /// Showing or hiding a cell's syntax (focus, the caret crossing a span) can change its height: lay the table out
@@ -274,25 +313,46 @@ final class TableGridView: NSView {
 
     private static let listLine = try! NSRegularExpression(pattern: #"^[ \t]*(?:>[ \t]*)*(?:(?:\d+[.)])|[-•*+])[ \t]+"#)
 
-    /// Tab, Shift-Tab and the arrows in a cell, per the table's keys. False leaves the key to the editor.
+    /// A key the grid moves by.
+    enum Key {
+        case tab, backtab, up, down, left, right
+    }
+
+    #if os(macOS)
+    /// Tab, Shift-Tab and the arrows by selector: `handleKey`.
     func handleCommand(_ selector: Selector, from editor: TableCellEditor) -> Bool {
+        let key: Key? = switch selector {
+        case #selector(NSResponder.insertTab(_:)): .tab
+        case #selector(NSResponder.insertBacktab(_:)): .backtab
+        case #selector(NSResponder.moveUp(_:)): .up
+        case #selector(NSResponder.moveDown(_:)): .down
+        case #selector(NSResponder.moveLeft(_:)): .left
+        case #selector(NSResponder.moveRight(_:)): .right
+        default: nil
+        }
+        return key.map { handleKey($0, from: editor) } ?? false
+    }
+    #endif
+
+    /// Tab, Shift-Tab and the arrows in a cell, per the table's keys. False leaves the key to the editor.
+    func handleKey(_ key: Key, from editor: TableCellEditor) -> Bool {
         let textView = editor.textView
-        let selection = textView.selectedRange()
+        let selection = textView.currentSelectedRange
         let length = (textView.string as NSString).length
-        switch selector {
-        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+        switch key {
+        case .tab, .backtab:
             if isOnListLine(textView) { return false }
-            if selector == #selector(NSResponder.insertTab(_:)) { tabForward(from: editor) } else { tabBackward(from: editor) }
+            if key == .tab { tabForward(from: editor) } else { tabBackward(from: editor) }
             return true
-        case #selector(NSResponder.moveUp(_:)):
+        case .up:
             guard selection.length == 0, isOnEdgeLine(textView, first: true) else { return false }
             moveVertically(from: editor, up: true)
             return true
-        case #selector(NSResponder.moveDown(_:)):
+        case .down:
             guard selection.length == 0, isOnEdgeLine(textView, first: false) else { return false }
             moveVertically(from: editor, up: false)
             return true
-        case #selector(NSResponder.moveLeft(_:)):
+        case .left:
             guard selection == NSRange(location: 0, length: 0) else { return false }
             if let previous = neighbour(of: editor, by: -1) {
                 focus(row: previous.row, column: previous.column)
@@ -300,7 +360,7 @@ final class TableGridView: NSView {
                 host?.leaveTable(ordinal: ordinal, above: true)
             }
             return true
-        case #selector(NSResponder.moveRight(_:)):
+        case .right:
             guard selection == NSRange(location: length, length: 0) else { return false }
             if let next = neighbour(of: editor, by: 1) {
                 focus(row: next.row, column: next.column, selection: NSRange(location: 0, length: 0))
@@ -308,14 +368,12 @@ final class TableGridView: NSView {
                 host?.leaveTable(ordinal: ordinal, above: false)
             }
             return true
-        default:
-            return false
         }
     }
 
     private func isOnListLine(_ textView: NativeTextView) -> Bool {
         let text = textView.string as NSString
-        let line = text.substring(with: text.lineRange(for: NSRange(location: min(textView.selectedRange().location, text.length), length: 0)))
+        let line = text.substring(with: text.lineRange(for: NSRange(location: min(textView.currentSelectedRange.location, text.length), length: 0)))
         return Self.listLine.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) != nil
     }
 
@@ -323,9 +381,19 @@ final class TableGridView: NSView {
     private func isOnEdgeLine(_ textView: NativeTextView, first: Bool) -> Bool {
         let length = (textView.string as NSString).length
         let edge = NSRange(location: first ? 0 : length, length: 0)
-        let caret = textView.firstRect(forCharacterRange: textView.selectedRange(), actualRange: nil)
-        let reference = textView.firstRect(forCharacterRange: edge, actualRange: nil)
+        let caret = caretRect(textView, textView.currentSelectedRange)
+        let reference = caretRect(textView, edge)
         return abs(caret.midY - reference.midY) < 2
+    }
+
+    /// A range's first line rect, as a menu anchors to it; on iOS an empty range's is its caret's.
+    private func caretRect(_ textView: NativeTextView, _ range: NSRange) -> CGRect {
+        #if os(iOS)
+        if range.length == 0, let position = textView.position(from: textView.beginningOfDocument, offset: range.location) {
+            return textView.convert(textView.caretRect(for: position), to: nil)
+        }
+        #endif
+        return textView.anchorRect(forCharacterRange: range)
     }
 
     private func neighbour(of editor: TableCellEditor, by step: Int) -> (row: Int, column: Int)? {
@@ -356,13 +424,17 @@ final class TableGridView: NSView {
             host?.leaveTable(ordinal: ordinal, above: up)
             return
         }
-        let caret = editor.textView.firstRect(forCharacterRange: editor.textView.selectedRange(), actualRange: nil)
+        let caret = caretRect(editor.textView, editor.textView.currentSelectedRange)
+        #if os(macOS)
         let inWindow = window?.convertFromScreen(caret) ?? caret
+        #else
+        let inWindow = caret
+        #endif
         let x = target.textView.convert(inWindow.origin, from: nil).x
         let vPad = MarkdownStyler.TableLayout.cellVPadding
         let y = up ? target.textView.bounds.height - vPad - 2 : vPad + 2
         window?.makeFirstResponder(target.textView)
-        let location = target.textView.characterIndexForInsertion(at: CGPoint(x: x, y: y))
+        let location = target.textView.characterIndex(atViewPoint: CGPoint(x: x, y: y))
         target.textView.setSelectedRange(NSRange(location: location, length: 0))
     }
 
@@ -372,7 +444,9 @@ final class TableGridView: NSView {
     private func cellDidChange(_ editor: TableCellEditor, text: String) {
         guard !isUpdating, let host else { return }
         needsRelayout = true
+        #if os(macOS)
         hideStripsWhileEditing()
+        #endif
         let old = table.cell(row: editor.row, column: editor.column)
         var newTable = table
         newTable.setCell(row: editor.row, column: editor.column, to: text)
@@ -385,7 +459,7 @@ final class TableGridView: NSView {
               oldNS.character(at: oldNS.length - 1 - suffix) == newNS.character(at: newNS.length - 1 - suffix) { suffix += 1 }
         let removed = oldNS.length - prefix - suffix
         let inserted = newNS.length - prefix - suffix
-        let after = CellFocus(row: editor.row, column: editor.column, selection: editor.textView.selectedRange())
+        let after = CellFocus(row: editor.row, column: editor.column, selection: editor.textView.currentSelectedRange)
         let before = CellFocus(row: editor.row, column: editor.column,
                                selection: inserted == 0 ? NSRange(location: prefix + removed, length: 0)
                                                         : NSRange(location: prefix, length: removed))
@@ -449,4 +523,3 @@ final class TableGridView: NSView {
         return (NSRange(location: start, length: (replaced as NSString).length), replaced, replacement)
     }
 }
-#endif

@@ -102,6 +102,24 @@ public final class SlashCommandProxy {
     /// Fork: the editor's text view, or the table cell's that has the keyboard, for edits the embedder makes itself.
     public var textView: PlatformTextView? { coordinator?.inputTarget.textView }
 
+    /// Fork: the editor's text view, even while a table cell has the keyboard (to place things over the editor).
+    public var hostTextView: PlatformTextView? { coordinator?.textView }
+
+    #if os(iOS)
+    /// Fork: the view every table cell takes in place of the system keyboard while it has the keyboard (the
+    /// embedder's table options); nil gives them the keyboard back. The text's own input view is its own.
+    public var tableInputView: UIView? {
+        get { (coordinator?.textView as? NativeTextView)?.tableInputView }
+        set { (coordinator?.textView as? NativeTextView)?.tableInputView = newValue }
+    }
+    #endif
+
+    /// Fork: the options for the table cell that has the keyboard; nil when none has it.
+    public var tableOptions: TableOptions? {
+        guard let cell = (coordinator?.textView as? NativeTextView)?.focusedTableCell else { return nil }
+        return cell.grid?.options(for: cell)
+    }
+
     /// Replaces the query, from its trigger to the caret, with `text` (one undo step) and selects `selection`, which
     /// is relative to `text`. A link or embed query also replaces the `]]` straight after the caret.
     public func insert(_ text: String, selecting selection: NSRange) {
@@ -175,11 +193,7 @@ extension NativeTextViewCoordinator {
 
     /// Fork: the coordinator the embedder's commands act on: the table cell that has the keyboard, else this one.
     var inputTarget: NativeTextViewCoordinator {
-        #if os(macOS)
         (textView as? NativeTextView)?.focusedTableCell?.coordinator ?? self
-        #else
-        self
-        #endif
     }
 
     private static let slashQueryStops = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "/"))

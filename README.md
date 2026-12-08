@@ -20,7 +20,7 @@ Upstream's [README](https://github.com/nodes-app/swift-markdown-engine/blob/main
 |---|---|
 | Alternative task checkboxes (`[/]`, `[-]`, `[>]`, `[!]`…) with symbols, tints, strikethrough and a marker menu | `taskCheckbox` (`TaskCheckboxStyle`), `onTaskMarkerMenu` |
 | Obsidian callouts (`> [!type]±`), foldable, with a type menu | `callouts` (`CalloutStyle`), `onCalloutMenu` |
-| Live tables: a grid of cell editors with row and column grips, drag to move, alignment and a grip menu | `liveTables`, `tableAccent`, `onRightClickMenu`, `MarkdownTable` |
+| Live tables: a grid of cell editors with row and column grips, drag to move, alignment and a grip menu; on iOS, sideways scroll and the cell's table options | `liveTables`, `tableAccent`, `onRightClickMenu`, `SlashCommandProxy.tableOptions`, `tableInputView`, `MarkdownTable` |
 | `#tags` as bubbles, with clicks | `tags` (`TagStyle`), `onTagClick` |
 | `[[Target\|alias]]` links | resolves and reports by `Target` |
 | Image embeds that stay drawn at the caret, with selection and an image menu | `imageEmbed` (`ImageEmbedStyle`), `onImageEmbed`, `onPasteImage` |

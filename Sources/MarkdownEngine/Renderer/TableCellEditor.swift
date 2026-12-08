@@ -7,8 +7,11 @@
 //  hides until the cell has the keyboard. The grid writes each change through `MarkdownTable`.
 //
 
-#if os(macOS)
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import SwiftUI
 import MarkdownEngineSyntax
 
@@ -29,20 +32,28 @@ final class TableCellEditor {
     init(host: NativeTextView, row: Int, column: Int) {
         self.row = row
         self.column = column
+        #if os(macOS)
         textView = NativeTextView(frame: .zero)
+        #else
+        textView = NativeTextView()
+        #endif
         coordinator = NativeTextViewCoordinator(
             text: Binding(get: { "" }, set: { _ in }), fontName: host.baseFont.fontName, fontSize: host.baseFont.pointSize,
             isWikiLinkActive: .constant(false), onLinkClick: nil, onInlineSelectionChange: nil
         )
-        guard let container = textView.textContainer, let tlm = textView.textLayoutManager else {
-            fatalError("NSTextView did not create a TextKit 2 stack on this OS version")
+        guard let container = textView.optionalTextContainer, let tlm = textView.textLayoutManager else {
+            fatalError("The text view did not create a TextKit 2 stack on this OS version")
         }
         let (hPad, vPad) = (MarkdownStyler.TableLayout.cellHPadding, MarkdownStyler.TableLayout.cellVPadding)
         container.lineFragmentPadding = 0
         container.widthTracksTextView = false
         container.heightTracksTextView = false
-        container.size = NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude)
+        container.size = CGSize(width: 100, height: CGFloat.greatestFiniteMagnitude)
+        #if os(macOS)
         textView.textContainerInset = NSSize(width: hPad, height: vPad)
+        #else
+        textView.bodyInsets = UIEdgeInsets(top: vPad, left: hPad, bottom: vPad, right: hPad)
+        #endif
         tlm.delegate = layoutDelegate
         coordinator.layoutDelegate = layoutDelegate
         let bridge = LayoutBridge(tlm)
@@ -54,19 +65,29 @@ final class TableCellEditor {
         textView.hidesSyntaxUnlessFocused = true
         textView.isEditable = true
         textView.isSelectable = true
+        textView.backgroundColor = .clear
+        #if os(macOS)
         textView.isRichText = true
         textView.allowsUndo = false
         textView.isVerticallyResizable = false
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = []
         textView.drawsBackground = false
-        textView.backgroundColor = .clear
         textView.isContinuousSpellCheckingEnabled = false
         textView.isGrammarCheckingEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isAutomaticDataDetectionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
+        #else
+        textView.isScrollEnabled = false
+        textView.autocorrectionType = .no
+        textView.spellCheckingType = .no
+        textView.dataDetectorTypes = []
+        textView.smartDashesType = .no
+        textView.smartQuotesType = .no
+        textView.textUndoManager?.disableUndoRegistration()
+        #endif
         textView.tableCell = self
         syncConfiguration(from: host)
     }
@@ -114,6 +135,12 @@ final class TableCellEditor {
 
     /// The embedder's closures, which it replaces on every update.
     func syncCallbacks(from host: NativeTextView) {
+        #if os(iOS)
+        if textView.inputAccessoryView !== host.inputAccessoryView {
+            textView.inputAccessoryView = host.inputAccessoryView
+            if textView.isFirstResponder { textView.reloadInputViews() }
+        }
+        #endif
         textView.onTaskMarkerMenu = host.onTaskMarkerMenu
         textView.onCalloutMenu = host.onCalloutMenu
         textView.onTagClick = host.onTagClick
@@ -145,8 +172,14 @@ final class TableCellEditor {
     }
 
     /// The header row's text is bold.
-    private func cellFont(_ base: NSFont) -> NSFont {
-        row == 0 ? NSFontManager.shared.convert(base, toHaveTrait: .boldFontMask) : base
+    private func cellFont(_ base: PlatformFont) -> PlatformFont {
+        guard row == 0 else { return base }
+        #if os(macOS)
+        return NSFontManager.shared.convert(base, toHaveTrait: .boldFontMask)
+        #else
+        let traits = base.fontDescriptor.symbolicTraits.union(.traitBold)
+        return UIFont(descriptor: base.fontDescriptor.withSymbolicTraits(traits), size: base.pointSize) ?? base
+        #endif
     }
 
     var text: String { textView.string }
@@ -166,7 +199,7 @@ final class TableCellEditor {
     /// insets: list indents, boxes and bubbles count.
     func naturalWidth() -> CGFloat {
         if !textView.hasEditingFocus, let measuredNatural, measuredNatural.text == textView.string { return measuredNatural.width }
-        guard let container = textView.textContainer, let tlm = textView.textLayoutManager else { return 0 }
+        guard let container = textView.optionalTextContainer, let tlm = textView.textLayoutManager else { return 0 }
         // An empty cell has no width, and no line's width depends on where its alignment would put it: measure left-aligned.
         guard !textView.string.isEmpty else {
             measuredNatural = (textView.string, 0)
@@ -183,7 +216,7 @@ final class TableCellEditor {
                 coordinator.applyParagraphAlignment(to: textView)
             }
         }
-        container.size = NSSize(width: 100_000, height: CGFloat.greatestFiniteMagnitude)
+        container.size = CGSize(width: 100_000, height: CGFloat.greatestFiniteMagnitude)
         tlm.invalidateLayout(for: tlm.documentRange)
         var right: CGFloat = 0
         tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout]) { fragment in
@@ -193,7 +226,7 @@ final class TableCellEditor {
                 let start = (tlm.textContentManager as? NSTextContentStorage).map {
                     $0.offset(from: $0.documentRange.location, to: fragment.rangeInElement.location)
                 } ?? 0
-                let style = textView.textStorage.flatMap { start >= 0 && start < $0.length
+                let style = textView.optionalTextStorage.flatMap { start >= 0 && start < $0.length
                     ? $0.attribute(.paragraphStyle, at: start, effectiveRange: nil) as? NSParagraphStyle : nil }
                 right = max(right, fragment.layoutFragmentFrame.minX + (style?.firstLineHeadIndent ?? 0) + line.typographicBounds.width)
             }
@@ -206,9 +239,9 @@ final class TableCellEditor {
 
     /// Wraps the text at `width`, the cell's content width.
     func setContentWidth(_ width: CGFloat) {
-        guard let container = textView.textContainer, let tlm = textView.textLayoutManager,
+        guard let container = textView.optionalTextContainer, let tlm = textView.textLayoutManager,
               abs(container.size.width - width) > 0.01 else { return }
-        container.size = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        container.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
         tlm.invalidateLayout(for: tlm.documentRange)
     }
 
@@ -224,15 +257,24 @@ final class TableCellEditor {
     }
 
     private func measureContentHeight(width: CGFloat) -> CGFloat {
-        guard let container = textView.textContainer, let tlm = textView.textLayoutManager else { return 0 }
+        guard let container = textView.optionalTextContainer, let tlm = textView.textLayoutManager else { return 0 }
         if abs(container.size.width - width) > 0.01 {
-            container.size = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            container.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
             tlm.invalidateLayout(for: tlm.documentRange)
         }
         textView.fitLeadingCalloutPadding()
         let lineHeight = layoutBridgeDefaultLineHeight(for: textView.baseFont, using: textView.layoutBridge)
+        #if os(macOS)
         let total = textView.measuredBaseContentHeight(minimumHeight: lineHeight, forceFullLayout: true)
         return max(ceil(total - 2 * textView.textContainerInset.height), ceil(lineHeight))
+        #else
+        // The extra line fragment after a final line break counts, as the Mac's measure counts it.
+        var bottom: CGFloat = 0
+        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout, .ensuresExtraLineFragment]) {
+            bottom = max(bottom, $0.layoutFragmentFrame.maxY)
+            return true
+        }
+        return max(ceil(bottom), ceil(lineHeight))
+        #endif
     }
 }
-#endif
