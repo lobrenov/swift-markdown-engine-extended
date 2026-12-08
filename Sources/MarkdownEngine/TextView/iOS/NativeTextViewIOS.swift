@@ -52,6 +52,7 @@ final class NativeTextView: UITextView {
     var isEditingTableText = false
     /// Fork: a table cell's editor hides syntax like a read-only view until it has the keyboard.
     var hidesSyntaxUnlessFocused = false
+    /// Fork: a table cell's editor has the keyboard.
     var hasEditingFocus = false
     /// Fork: the table cell editor that has the keyboard (`+TableGrid`).
     weak var focusedTableCell: TableCellEditor?

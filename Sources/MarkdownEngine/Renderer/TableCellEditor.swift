@@ -52,7 +52,7 @@ final class TableCellEditor {
         #if os(macOS)
         textView.textContainerInset = NSSize(width: hPad, height: vPad)
         #else
-        textView.textContainerInset = UIEdgeInsets(top: vPad, left: hPad, bottom: vPad, right: hPad)
+        textView.bodyInsets = UIEdgeInsets(top: vPad, left: hPad, bottom: vPad, right: hPad)
         #endif
         tlm.delegate = layoutDelegate
         coordinator.layoutDelegate = layoutDelegate
@@ -170,7 +170,8 @@ final class TableCellEditor {
         #if os(macOS)
         return NSFontManager.shared.convert(base, toHaveTrait: .boldFontMask)
         #else
-        return UIFont(descriptor: base.fontDescriptor.withSymbolicTraits(.traitBold), size: base.pointSize) ?? base
+        let traits = base.fontDescriptor.symbolicTraits.union(.traitBold)
+        return UIFont(descriptor: base.fontDescriptor.withSymbolicTraits(traits), size: base.pointSize) ?? base
         #endif
     }
 
@@ -260,8 +261,13 @@ final class TableCellEditor {
         let total = textView.measuredBaseContentHeight(minimumHeight: lineHeight, forceFullLayout: true)
         return max(ceil(total - 2 * textView.textContainerInset.height), ceil(lineHeight))
         #else
-        tlm.ensureLayout(for: tlm.documentRange)
-        return max(ceil(tlm.usageBoundsForTextContainer.height), ceil(lineHeight))
+        // The extra line fragment after a final line break counts, as the Mac's measure counts it.
+        var bottom: CGFloat = 0
+        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout, .ensuresExtraLineFragment]) {
+            bottom = max(bottom, $0.layoutFragmentFrame.maxY)
+            return true
+        }
+        return max(ceil(bottom), ceil(lineHeight))
         #endif
     }
 }

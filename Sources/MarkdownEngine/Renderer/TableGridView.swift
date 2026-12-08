@@ -123,6 +123,11 @@ final class TableGridView: PlatformView {
         self.table = table
         layout = MarkdownStyler.TableLayout(columnWidths: [], rowContentHeights: [])
         super.init(frame: .zero)
+        #if os(iOS)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        #endif
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
