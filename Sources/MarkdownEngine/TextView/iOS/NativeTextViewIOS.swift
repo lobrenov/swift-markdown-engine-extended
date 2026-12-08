@@ -48,6 +48,18 @@ final class NativeTextView: UITextView {
     /// What the selection and text delegates are reacting to: typing or a tap.
     var inputKind: EditorInputKind = .other
 
+    /// Fork: a table edit is in progress (`+TableGrid`).
+    var isEditingTableText = false
+    /// Fork: a table cell's editor hides syntax like a read-only view until it has the keyboard.
+    var hidesSyntaxUnlessFocused = false
+    var hasEditingFocus = false
+    /// Fork: the table cell editor that has the keyboard (`+TableGrid`).
+    weak var focusedTableCell: TableCellEditor?
+    /// Fork: for a table cell's editor, the cell it is.
+    weak var tableCell: TableCellEditor?
+    /// Fork: the table edit whose typing the next typed edit in the same cell continues (`+TableGrid`).
+    var coalescingTableEdit: TableEdit?
+
     /// Fork: reports gaining and losing the keyboard (see ``NativeTextViewWrapper/isFocused``).
     var onFocusChange: ((Bool) -> Void)?
     /// Fork: `nil` leaves focus to UIKit. A value is the latest request from the embedder,

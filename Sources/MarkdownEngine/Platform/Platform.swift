@@ -21,6 +21,8 @@ public typealias PlatformBezierPath = NSBezierPath
 public typealias PlatformEdgeInsets = NSEdgeInsets
 public typealias PlatformTextView = NSTextView
 public typealias PlatformAppearance = NSAppearance
+/// Fork: the view type a table grid is.
+public typealias PlatformView = NSView
 
 extension PlatformColor {
     public static var platformLabel: PlatformColor { .labelColor }
@@ -143,6 +145,8 @@ public typealias PlatformBezierPath = UIBezierPath
 public typealias PlatformEdgeInsets = UIEdgeInsets
 public typealias PlatformTextView = UITextView
 public typealias PlatformAppearance = UITraitCollection
+/// Fork: the view type a table grid is.
+public typealias PlatformView = UIView
 
 extension PlatformColor {
     public static var platformLabel: PlatformColor { .label }
@@ -353,6 +357,24 @@ extension UIImage {
     func withSymbolConfiguration(_ configuration: SymbolConfiguration) -> UIImage? {
         withConfiguration(configuration)
     }
+}
+
+/// Fork: AppKit's view and window calls the table grid makes.
+extension UIView {
+    /// AppKit's `needsDisplay`; setting true asks for a redraw.
+    var needsDisplay: Bool {
+        get { false }
+        set { if newValue { setNeedsDisplay() } }
+    }
+
+    /// AppKit's `setFrameSize(_:)`.
+    func setFrameSize(_ size: CGSize) { frame.size = size }
+}
+
+extension UIWindow {
+    /// AppKit's `makeFirstResponder(_:)`: gives `responder` the keyboard.
+    @discardableResult
+    func makeFirstResponder(_ responder: UIResponder?) -> Bool { responder?.becomeFirstResponder() ?? false }
 }
 
 extension UIEdgeInsets {

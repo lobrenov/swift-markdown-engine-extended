@@ -18,7 +18,6 @@ extension NativeTextViewCoordinator {
     /// selection that lands in a table's lines any other way (Find, the slash menu's Table, a click that reached the
     /// text) gives the keyboard to the cell it falls in. At a document edge, stepping over adds a line to land on.
     func snapCaretOutOfTable(in textView: PlatformTextView) {
-        #if os(macOS)
         let selection = textView.currentSelectedRange
         guard configuration.liveTables, let native = textView as? NativeTextView, !native.hidesSyntaxUnlessFocused,
               !native.isEditingTableText, native.focusedTableCell == nil else { return }
@@ -39,6 +38,5 @@ extension NativeTextViewCoordinator {
         // The start of the table's first line is the spot above it: typing there goes above the table.
         if selection.length == 0, selection.location == range.location || selection.location == native.tableStartLocation(range) { return }
         native.focusTableCell(ordinal: ordinal, selection: selection)
-        #endif
     }
 }

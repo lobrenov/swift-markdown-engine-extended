@@ -5,11 +5,14 @@
 //  Fork: a live table's add strips. With the pointer over the table, a strip fades in beside its right edge and
 //  below its bottom edge. Over a strip it fills, its plus takes the accent and a line marks where the column or row
 //  goes; a click adds a blank column after the last, or a row after the last, with the caret in its first cell.
-//  The strips hide while a cell is edited until the pointer moves.
+//  The strips hide while a cell is edited until the pointer moves. Drawing and tooltips are the Mac's.
 //
 
-#if os(macOS)
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import MarkdownEngineSyntax
 
 /// The strip beside a table's right edge (adds a column) or below its bottom edge (adds a row).
@@ -84,6 +87,7 @@ extension TableGridView {
 
     // MARK: - Drawing
 
+    #if os(macOS)
     func drawStrips(host: NativeTextView) {
         guard stripsAlpha > 0, layout.columnWidths.isEmpty == false else { return }
         let appearance = effectiveAppearance
@@ -126,6 +130,7 @@ extension TableGridView {
         removeAllToolTips()
         for rect in rects { addToolTip(rect, owner: self, userData: nil) }
     }
+    #endif
 
     // MARK: - Adding
 
@@ -151,6 +156,7 @@ extension TableGridView {
     }
 }
 
+#if os(macOS)
 extension TableGridView: NSViewToolTipOwner {
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint,
               userData data: UnsafeMutableRawPointer?) -> String {

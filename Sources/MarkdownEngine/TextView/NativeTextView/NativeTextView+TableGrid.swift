@@ -7,16 +7,14 @@
 //  the text, hidden; an edit is one splice of them, registered as one undo step.
 //
 
-#if os(macOS)
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import MarkdownEngineSyntax
 
 extension NativeTextView {
-
-    /// The grid of the document's `ordinal`th table.
-    func tableGrid(ordinal: Int) -> TableGridView? {
-        wideTableOverlays[ordinal]?.documentView as? TableGridView
-    }
 
     /// The source lines of the `ordinal`th table.
     func tableRange(ordinal: Int) -> NSRange? {
@@ -36,7 +34,7 @@ extension NativeTextView {
         guard let coordinator = delegate as? NativeTextViewCoordinator, NSMaxRange(range) <= (string as NSString).length
         else { return }
         let manager = undoManager
-        let previous = selectedRange()
+        let previous = currentSelectedRange
         manager?.disableUndoRegistration()
         coordinator.isProgrammaticEdit = true
         isEditingTableText = true
@@ -46,7 +44,7 @@ extension NativeTextView {
             manager?.enableUndoRegistration()
         }
         guard shouldChangeText(in: range, replacementString: text) else { return }
-        textStorage?.replaceCharacters(in: range, with: text)
+        optionalTextStorage?.replaceCharacters(in: range, with: text)
         didChangeText()
         // The edit moves the text view's own selection (it was at, in or after the table): leave it where it was, or
         // off the source, so no selection change reads it as a caret landing in a cell.
@@ -79,10 +77,145 @@ extension NativeTextView {
         undoManager?.setActionName(edit.actionName)
         if let focus = forward ? edit.afterFocus : edit.beforeFocus {
             tableGrid(ordinal: edit.ordinal)?.focus(row: focus.row, column: focus.column, selection: focus.selection)
-        } else if !(window?.firstResponder is NSTextView) {
+        } else {
+            #if os(macOS)
             // The cell that had the keyboard went with the edit: the text takes it back.
-            window?.makeFirstResponder(self)
+            if !(window?.firstResponder is NSTextView) { window?.makeFirstResponder(self) }
+            #endif
         }
+    }
+
+    func tableStartLocation(_ range: NSRange) -> Int { tableStart(range).location }
+
+    /// The start of a table's first line, after its indentation.
+    private func tableStart(_ range: NSRange) -> (location: Int, indent: String) {
+        let text = string as NSString
+        var end = range.location
+        while end < NSMaxRange(range), [0x20, 0x09].contains(text.character(at: end)) { end += 1 }
+        return (end, text.substring(with: NSRange(location: range.location, length: end - range.location)))
+    }
+
+    /// With live tables, a user edit never lands in a table's hidden source. Typing at a table's start goes above it
+    /// (a newline there just adds a blank line); any other edit that is inside the lines or touches them without
+    /// containing the whole table is refused, and the cell at that spot takes the keyboard. False refuses the edit.
+    func allowsEdit(of range: NSRange, replacement: String) -> Bool {
+        guard configuration.liveTables, !hidesSyntaxUnlessFocused, !isEditingTableText, hasTableGrids,
+              let coordinator = delegate as? NativeTextViewCoordinator, !coordinator.isProgrammaticEdit,
+              undoManager?.isUndoing != true, undoManager?.isRedoing != true else { return true }
+        let isLineBreak = replacement.first.map { $0 == "\n" || $0 == "\r" } ?? false
+        for ordinal in coordinator.parsedDocument(for: string).tableTokens.indices {
+            guard let zone = tableRange(ordinal: ordinal), NSMaxRange(range) >= zone.location, range.location <= NSMaxRange(zone)
+            else { continue }
+            // A range around the whole table is an ordinary edit.
+            if range.location <= zone.location, NSMaxRange(range) >= NSMaxRange(zone), range.length > 0 { continue }
+            let start = tableStart(zone)
+            if range.length == 0, range.location == zone.location || range.location == start.location {
+                if isLineBreak { return true }
+                guard !replacement.isEmpty else { return true }
+                // Typed or pasted at the table's start: it goes on a new line above, indented as the table is.
+                MarkdownLists.performEdit(self, replace: NSRange(location: start.location, length: 0),
+                                          with: replacement + "\n" + start.indent)
+                undoManager?.setActionName("Typing")
+                setSelectedRange(NSRange(location: start.location + (replacement as NSString).length, length: 0))
+                return false
+            }
+            if range.length == 0, range.location == NSMaxRange(zone), isLineBreak { return true }
+            focusTableCell(ordinal: ordinal, selection: NSRange(location: min(max(range.location, zone.location), NSMaxRange(zone)), length: 0))
+            return false
+        }
+        return true
+    }
+
+    /// The caret leaves a table's grid for the line above or below it.
+    func leaveTable(ordinal: Int, above: Bool) {
+        guard let range = tableRange(ordinal: ordinal) else { return }
+        let length = (string as NSString).length
+        let target: Int
+        // Past a document edge there is no line to go to: a line break there makes one, as one undo step.
+        if above, range.location == 0 {
+            MarkdownLists.performEdit(self, replace: NSRange(location: 0, length: 0), with: "\n")
+            undoManager?.setActionName("Insert Line")
+            target = 0
+        } else if !above, NSMaxRange(range) >= length {
+            MarkdownLists.performEdit(self, replace: NSRange(location: length, length: 0), with: "\n")
+            undoManager?.setActionName("Insert Line")
+            target = (string as NSString).length
+        } else {
+            target = above ? range.location - 1 : NSMaxRange(range) + 1
+        }
+        // The caret moves off the source before the text view takes the keyboard, which would send it to a cell.
+        setSelectedRange(NSRange(location: target, length: 0))
+        window?.makeFirstResponder(self)
+        setSelectedRange(NSRange(location: target, length: 0))
+    }
+
+    /// A selection that lands in a table's source (Find, the slash menu's Table, a click that reaches the text) gives
+    /// the keyboard to the cell it falls in, and the text view's own caret moves off the source.
+    func focusTableCell(ordinal: Int, selection: NSRange) {
+        performTableGridUpdate()
+        guard let range = tableRange(ordinal: ordinal), let grid = tableGrid(ordinal: ordinal) else { return }
+        let source = (string as NSString).substring(with: range)
+        guard let cell = MarkdownTable.cellLocation(in: source, offset: selection.location - range.location) else { return }
+        let row = min(cell.row, grid.table.rowCount - 1)
+        let column = min(cell.column, grid.table.columnCount - 1)
+        let length = (grid.table.cell(row: row, column: column) as NSString).length
+        var mapped = NSRange(location: min(cell.offset, length), length: 0)
+        if selection.length > 0, let end = MarkdownTable.cellLocation(in: source, offset: NSMaxRange(selection) - range.location),
+           end.row == cell.row, end.column == cell.column {
+            mapped.length = min(end.offset, length) - mapped.location
+        }
+        let outside = NSMaxRange(range) + 1 <= (string as NSString).length ? NSMaxRange(range) + 1 : range.location - 1
+        if outside >= 0 { setSelectedRange(NSRange(location: outside, length: 0)) }
+        grid.focus(row: row, column: column, selection: mapped)
+    }
+
+    private var coordinator: NativeTextViewCoordinator? { delegate as? NativeTextViewCoordinator }
+
+    // MARK: - Focus
+
+    /// Fork: the table-cell part of `becomeFirstResponder`.
+    func tableGridDidBecomeFirstResponder(_ accepted: Bool) -> Bool {
+        if accepted, hidesSyntaxUnlessFocused {
+            hasEditingFocus = true
+            (delegate as? NativeTextViewCoordinator)?.editingFocusDidChange(in: self)
+            if let cell = tableCell { cell.grid?.cellDidBecomeFocused(cell) }
+        } else if accepted, configuration.liveTables, hasTableGrids,
+                  let coordinator = delegate as? NativeTextViewCoordinator {
+            // The caret was left in a table's source: the cell it falls in takes the keyboard. A caret at the table's
+            // start is the spot above it, which typing handles.
+            let selection = currentSelectedRange
+            guard !isEditingTableText else { return accepted }
+            for ordinal in coordinator.parsedDocument(for: string).tableTokens.indices {
+                guard let zone = tableRange(ordinal: ordinal), selection.location >= zone.location,
+                      NSMaxRange(selection) <= NSMaxRange(zone) else { continue }
+                if selection.length == 0, selection.location == zone.location || selection.location == tableStart(zone).location { break }
+                focusTableCell(ordinal: ordinal, selection: selection)
+                break
+            }
+        }
+        return accepted
+    }
+
+    /// Fork: the table-cell part of `resignFirstResponder`.
+    func tableGridDidResignFirstResponder(_ accepted: Bool) -> Bool {
+        if accepted, hidesSyntaxUnlessFocused {
+            hasEditingFocus = false
+            (delegate as? NativeTextViewCoordinator)?.editingFocusDidChange(in: self)
+            if let cell = tableCell { cell.grid?.cellDidResignFocus(cell) }
+        }
+        return accepted
+    }
+}
+
+#if os(macOS)
+extension NativeTextView {
+
+    /// Whether the document has grids.
+    var hasTableGrids: Bool { !wideTableOverlays.isEmpty }
+
+    /// The grid of the document's `ordinal`th table.
+    func tableGrid(ordinal: Int) -> TableGridView? {
+        wideTableOverlays[ordinal]?.documentView as? TableGridView
     }
 
     /// Creates, positions and drops the grids to match the document's tables, and lets each size its cells. A grid
@@ -211,90 +344,6 @@ extension NativeTextView {
         return overGrip || overStrip
     }
 
-    func tableStartLocation(_ range: NSRange) -> Int { tableStart(range).location }
-
-    /// The start of a table's first line, after its indentation.
-    private func tableStart(_ range: NSRange) -> (location: Int, indent: String) {
-        let text = string as NSString
-        var end = range.location
-        while end < NSMaxRange(range), [0x20, 0x09].contains(text.character(at: end)) { end += 1 }
-        return (end, text.substring(with: NSRange(location: range.location, length: end - range.location)))
-    }
-
-    /// With live tables, a user edit never lands in a table's hidden source. Typing at a table's start goes above it
-    /// (a newline there just adds a blank line); any other edit that is inside the lines or touches them without
-    /// containing the whole table is refused, and the cell at that spot takes the keyboard. False refuses the edit.
-    func allowsEdit(of range: NSRange, replacement: String) -> Bool {
-        guard configuration.liveTables, !hidesSyntaxUnlessFocused, !isEditingTableText, !wideTableOverlays.isEmpty,
-              let coordinator = delegate as? NativeTextViewCoordinator, !coordinator.isProgrammaticEdit,
-              undoManager?.isUndoing != true, undoManager?.isRedoing != true else { return true }
-        let isLineBreak = replacement.first.map { $0 == "\n" || $0 == "\r" } ?? false
-        for ordinal in coordinator.parsedDocument(for: string).tableTokens.indices {
-            guard let zone = tableRange(ordinal: ordinal), NSMaxRange(range) >= zone.location, range.location <= NSMaxRange(zone)
-            else { continue }
-            // A range around the whole table is an ordinary edit.
-            if range.location <= zone.location, NSMaxRange(range) >= NSMaxRange(zone), range.length > 0 { continue }
-            let start = tableStart(zone)
-            if range.length == 0, range.location == zone.location || range.location == start.location {
-                if isLineBreak { return true }
-                guard !replacement.isEmpty else { return true }
-                // Typed or pasted at the table's start: it goes on a new line above, indented as the table is.
-                MarkdownLists.performEdit(self, replace: NSRange(location: start.location, length: 0),
-                                          with: replacement + "\n" + start.indent)
-                undoManager?.setActionName("Typing")
-                setSelectedRange(NSRange(location: start.location + (replacement as NSString).length, length: 0))
-                return false
-            }
-            if range.length == 0, range.location == NSMaxRange(zone), isLineBreak { return true }
-            focusTableCell(ordinal: ordinal, selection: NSRange(location: min(max(range.location, zone.location), NSMaxRange(zone)), length: 0))
-            return false
-        }
-        return true
-    }
-
-    /// The caret leaves a table's grid for the line above or below it.
-    func leaveTable(ordinal: Int, above: Bool) {
-        guard let range = tableRange(ordinal: ordinal) else { return }
-        let length = (string as NSString).length
-        let target: Int
-        // Past a document edge there is no line to go to: a line break there makes one, as one undo step.
-        if above, range.location == 0 {
-            MarkdownLists.performEdit(self, replace: NSRange(location: 0, length: 0), with: "\n")
-            undoManager?.setActionName("Insert Line")
-            target = 0
-        } else if !above, NSMaxRange(range) >= length {
-            MarkdownLists.performEdit(self, replace: NSRange(location: length, length: 0), with: "\n")
-            undoManager?.setActionName("Insert Line")
-            target = (string as NSString).length
-        } else {
-            target = above ? range.location - 1 : NSMaxRange(range) + 1
-        }
-        // The caret moves off the source before the text view takes the keyboard, which would send it to a cell.
-        setSelectedRange(NSRange(location: target, length: 0))
-        window?.makeFirstResponder(self)
-        setSelectedRange(NSRange(location: target, length: 0))
-    }
-
-    /// A selection that lands in a table's source (Find, the slash menu's Table, a click that reaches the text) gives
-    /// the keyboard to the cell it falls in, and the text view's own caret moves off the source.
-    func focusTableCell(ordinal: Int, selection: NSRange) {
-        performTableGridUpdate()
-        guard let range = tableRange(ordinal: ordinal), let grid = tableGrid(ordinal: ordinal) else { return }
-        let source = (string as NSString).substring(with: range)
-        guard let cell = MarkdownTable.cellLocation(in: source, offset: selection.location - range.location) else { return }
-        let row = min(cell.row, grid.table.rowCount - 1)
-        let column = min(cell.column, grid.table.columnCount - 1)
-        let length = (grid.table.cell(row: row, column: column) as NSString).length
-        var mapped = NSRange(location: min(cell.offset, length), length: 0)
-        if selection.length > 0, let end = MarkdownTable.cellLocation(in: source, offset: NSMaxRange(selection) - range.location),
-           end.row == cell.row, end.column == cell.column {
-            mapped.length = min(end.offset, length) - mapped.location
-        }
-        let outside = NSMaxRange(range) + 1 <= (string as NSString).length ? NSMaxRange(range) + 1 : range.location - 1
-        if outside >= 0 { setSelectedRange(NSRange(location: outside, length: 0)) }
-        grid.focus(row: row, column: column, selection: mapped)
-    }
-
     /// ↓ (`above`) on the line straight above a table, or ↑ on the one below it, enters its first or last row.
     /// False when the caret isn't there.
     func enterTable(from selector: Selector) -> Bool {
@@ -316,42 +365,14 @@ extension NativeTextView {
         }
         return nil
     }
+}
+#else
+extension NativeTextView {
 
-    private var coordinator: NativeTextViewCoordinator? { delegate as? NativeTextViewCoordinator }
-
-    // MARK: - Focus
-
-    /// Fork: the table-cell part of `becomeFirstResponder`.
-    func tableGridDidBecomeFirstResponder(_ accepted: Bool) -> Bool {
-        if accepted, hidesSyntaxUnlessFocused {
-            hasEditingFocus = true
-            (delegate as? NativeTextViewCoordinator)?.editingFocusDidChange(in: self)
-            if let cell = tableCell { cell.grid?.cellDidBecomeFocused(cell) }
-        } else if accepted, configuration.liveTables, !wideTableOverlays.isEmpty,
-                  let coordinator = delegate as? NativeTextViewCoordinator {
-            // The caret was left in a table's source: the cell it falls in takes the keyboard. A caret at the table's
-            // start is the spot above it, which typing handles.
-            let selection = selectedRange()
-            guard !isEditingTableText else { return accepted }
-            for ordinal in coordinator.parsedDocument(for: string).tableTokens.indices {
-                guard let zone = tableRange(ordinal: ordinal), selection.location >= zone.location,
-                      NSMaxRange(selection) <= NSMaxRange(zone) else { continue }
-                if selection.length == 0, selection.location == zone.location || selection.location == tableStart(zone).location { break }
-                focusTableCell(ordinal: ordinal, selection: selection)
-                break
-            }
-        }
-        return accepted
-    }
-
-    /// Fork: the table-cell part of `resignFirstResponder`.
-    func tableGridDidResignFirstResponder(_ accepted: Bool) -> Bool {
-        if accepted, hidesSyntaxUnlessFocused {
-            hasEditingFocus = false
-            (delegate as? NativeTextViewCoordinator)?.editingFocusDidChange(in: self)
-            if let cell = tableCell { cell.grid?.cellDidResignFocus(cell) }
-        }
-        return accepted
-    }
+    /// iOS draws a table as one image: no table has a grid.
+    var hasTableGrids: Bool { false }
+    func tableGrid(ordinal: Int) -> TableGridView? { nil }
+    func performTableGridUpdate() {}
+    func updateWideTableOverlays(immediately: Bool = false) {}
 }
 #endif
