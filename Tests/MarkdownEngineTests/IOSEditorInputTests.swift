@@ -19,6 +19,7 @@ final class IOSEditorHarness {
         var calloutRequests: [CalloutMenuRequest] = []
         var toggles: [Character] = []
         var links: [String] = []
+        var menus: [RightClickMenuRequest] = []
         init(_ text: String) { self.text = text }
     }
 
@@ -28,6 +29,7 @@ final class IOSEditorHarness {
     var calloutRequests: [CalloutMenuRequest] { box.calloutRequests }
     var toggles: [Character] { box.toggles }
     var links: [String] { box.links }
+    var menus: [RightClickMenuRequest] { box.menus }
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let textView: NativeTextView
     let proxy = SlashCommandProxy()
@@ -55,7 +57,8 @@ final class IOSEditorHarness {
             onTaskMarkerMenu: { box.markerRequests.append($0) },
             onCalloutMenu: { box.calloutRequests.append($0) },
             onTaskCheckboxToggle: { box.toggles.append($0) },
-            onVisibleLines: onVisibleLines
+            onVisibleLines: onVisibleLines,
+            onRightClickMenu: { box.menus.append($0) }
         )
         window.rootViewController = configuration.heightBehavior == .fitsContent
             ? UIHostingController(rootView: AnyView(ScrollView { editor }))

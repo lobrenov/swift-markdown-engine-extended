@@ -15,7 +15,6 @@ extension TableGridView {
 
     private var accent: NSColor { host?.configuration.tableAccent ?? host?.configuration.theme.link ?? .controlAccentColor }
     private var muted: NSColor { (host?.configuration.theme.mutedText ?? .secondaryLabelColor).resolved(under: effectiveAppearance) }
-    private var border: CGFloat { MarkdownStyler.TableLayout.borderWidth }
 
     // MARK: - Geometry
 
@@ -23,14 +22,6 @@ extension TableGridView {
     private func band(_ value: CGFloat, edges: [CGFloat], ends: [CGFloat]) -> Int? {
         for i in edges.indices where value >= edges[i] - border && value < ends[i] + border { return i }
         return nil
-    }
-
-    private var rowEnds: [CGFloat] {
-        layout.rowContentHeights.indices.map { layout.rowTop[$0] + layout.rowContentHeights[$0] + 2 * MarkdownStyler.TableLayout.cellVPadding }
-    }
-
-    private var columnEnds: [CGFloat] {
-        layout.columnWidths.indices.map { layout.columnLeft[$0] + layout.columnWidths[$0] + 2 * MarkdownStyler.TableLayout.cellHPadding }
     }
 
     private func contentPoint(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - Self.gutter, y: point.y - Self.topMargin) }
@@ -85,20 +76,6 @@ extension TableGridView {
                 let x = Self.gutter + layout.columnLeft[dropGap] - border / 2
                 NSBezierPath(rect: CGRect(x: x - 1, y: gridRect.minY, width: 2, height: gridRect.height)).fill()
             }
-        }
-    }
-
-    /// The row's or column's rect, borders included, in this view's coordinates.
-    private func bandRect(_ handle: TableHandle) -> CGRect? {
-        switch handle {
-        case .row(let r):
-            guard r < layout.rowContentHeights.count else { return nil }
-            return CGRect(x: Self.gutter, y: Self.topMargin + layout.rowTop[r] - border, width: layout.size.width,
-                          height: rowEnds[r] - layout.rowTop[r] + 2 * border)
-        case .column(let c):
-            guard c < layout.columnWidths.count else { return nil }
-            return CGRect(x: Self.gutter + layout.columnLeft[c] - border, y: Self.topMargin,
-                          width: columnEnds[c] - layout.columnLeft[c] + 2 * border, height: layout.size.height)
         }
     }
 
@@ -282,45 +259,16 @@ extension TableGridView {
         needsDisplay = true
         let anchor = window?.convertToScreen(convert(rect, to: nil)) ?? .zero
         let ordinal = ordinal
-        // The menu's actions find the grid again: it may have been rebuilt while the menu was open.
-        func grid(_ body: @escaping @MainActor (TableGridView) -> Void) -> @MainActor () -> Void {
-            { [weak host] in if let grid = host?.tableGrid(ordinal: ordinal) { body(grid) } }
-        }
         // Highlighted, it rings the whole table in place of the handle.
-        let deleteTableItem = RightClickMenuItem(
-            "Delete table", symbolName: "tablecells", isDestructive: true,
-            onHighlight: { [weak host] highlighted in
-                guard let grid = host?.tableGrid(ordinal: ordinal), grid.menuHandle == handle else { return }
-                grid.menuRingsTable = highlighted
-                grid.needsDisplay = true
-            },
-            action: grid { $0.deleteTable(actionName: "Delete Table") }
-        )
+        let deleteTableItem = deleteTableMenuItem(onHighlight: { [weak host] highlighted in
+            guard let grid = host?.tableGrid(ordinal: ordinal), grid.menuHandle == handle else { return }
+            grid.menuRingsTable = highlighted
+            grid.needsDisplay = true
+        })
         let sections: [[RightClickMenuItem]]
         switch handle {
-        case .row(let r):
-            sections = [[
-                RightClickMenuItem("Insert above", symbolName: "arrow.up.to.line", action: grid { $0.insertRow(at: r) }),
-                RightClickMenuItem("Insert below", symbolName: "arrow.down.to.line", action: grid { $0.insertRow(at: r + 1) }),
-                RightClickMenuItem("Delete row", symbolName: "trash", isDestructive: true, action: grid { $0.deleteRow(r) }),
-                deleteTableItem,
-            ]]
-        case .column(let c):
-            let current = table.alignments[c]
-            func align(_ title: String, _ symbol: String, _ alignment: MarkdownTable.Alignment) -> RightClickMenuItem {
-                RightClickMenuItem(title, symbolName: symbol, isChecked: current == alignment,
-                                   action: grid { $0.setAlignment(alignment, column: c) })
-            }
-            sections = [[
-                RightClickMenuItem("Insert left", symbolName: "arrow.left.to.line", action: grid { $0.insertColumn(at: c) }),
-                RightClickMenuItem("Insert right", symbolName: "arrow.right.to.line", action: grid { $0.insertColumn(at: c + 1) }),
-                RightClickMenuItem("Delete column", symbolName: "trash", isDestructive: true, action: grid { $0.deleteColumn(c) }),
-                deleteTableItem,
-            ], [
-                align("Align left", "text.alignleft", .left),
-                align("Align centre", "text.aligncenter", .center),
-                align("Align right", "text.alignright", .right),
-            ]]
+        case .row(let r): sections = [rowMenuItems(r) + [deleteTableItem]]
+        case .column(let c): sections = [columnMenuItems(c) + [deleteTableItem], alignmentMenuItems(c)]
         }
         onRightClickMenu(RightClickMenuRequest(sections: sections, anchorRect: anchor, close: { [weak host] in
             guard let grid = host?.tableGrid(ordinal: ordinal), grid.menuHandle == handle else { return }
@@ -376,38 +324,6 @@ extension TableGridView {
         }
     }
 
-    func deleteRow(_ row: Int, actionName: String = "Delete Row") {
-        guard table.rowCount > 1 else { return deleteTable(actionName: actionName) }
-        var newTable = table
-        newTable.deleteRow(at: row)
-        structuralCommit(newTable, change: .deleteRow(row), actionName: actionName)
-    }
-
-    func deleteColumn(_ column: Int, actionName: String = "Delete Column") {
-        guard table.columnCount > 1 else { return deleteTable(actionName: actionName) }
-        var newTable = table
-        newTable.deleteColumn(at: column)
-        structuralCommit(newTable, change: .deleteColumn(column), actionName: actionName)
-    }
-
-    func insertRow(at index: Int) {
-        var newTable = table
-        newTable.insertRow(at: index)
-        structuralCommit(newTable, change: .insertRow(index), actionName: "Insert Row")
-    }
-
-    func insertColumn(at index: Int) {
-        var newTable = table
-        newTable.insertColumn(at: index)
-        structuralCommit(newTable, change: .insertColumn(index), actionName: "Insert Column")
-    }
-
-    func setAlignment(_ alignment: MarkdownTable.Alignment, column: Int) {
-        var newTable = table
-        newTable.setAlignment(alignment, column: column)
-        structuralCommit(newTable, actionName: "Align Column")
-    }
-
     /// Moves a row or column to the drop gap (the gap above row `gap`, or left of column `gap`).
     func move(_ handle: TableHandle, toGap gap: Int) {
         var newTable = table
@@ -430,28 +346,6 @@ extension TableGridView {
         selectedHandle = nil
     }
 
-    /// One undo step; the caret stays where it was.
-    private func structuralCommit(_ newTable: MarkdownTable, change: MarkdownTable.Change = .edit, actionName: String) {
-        host?.coalescingTableEdit = nil
-        let focus = focusedCell
-        commit(newTable, change: change, actionName: actionName, beforeFocus: focus, afterFocus: focus)
-        needsDisplay = true
-    }
-
-    /// Removes the whole table, with the line break after it, as one undo step.
-    func deleteTable(actionName: String) {
-        guard let host, let range = host.tableRange(ordinal: ordinal) else { return }
-        let text = host.string as NSString
-        var removed = range
-        if NSMaxRange(range) < text.length, text.character(at: NSMaxRange(range)) == 0x0A { removed.length += 1 }
-        let edit = TableEdit(ordinal: ordinal, location: removed.location, before: text.substring(with: removed), after: "",
-                             beforeFocus: nil, afterFocus: nil, actionName: actionName)
-        host.coalescingTableEdit = nil
-        host.window?.makeFirstResponder(host)
-        host.replaceTableText(removed, with: "")
-        host.registerTableEdit(edit)
-        host.setSelectedRange(NSRange(location: min(removed.location, (host.string as NSString).length), length: 0))
-    }
 }
 
 private extension TableHandle {

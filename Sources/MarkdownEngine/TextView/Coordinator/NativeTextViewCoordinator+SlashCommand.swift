@@ -102,6 +102,9 @@ public final class SlashCommandProxy {
     /// Fork: the editor's text view, or the table cell's that has the keyboard, for edits the embedder makes itself.
     public var textView: PlatformTextView? { coordinator?.inputTarget.textView }
 
+    /// Fork: the editor's text view, even while a table cell has the keyboard (to place things over the editor).
+    public var hostTextView: PlatformTextView? { coordinator?.textView }
+
     /// Replaces the query, from its trigger to the caret, with `text` (one undo step) and selects `selection`, which
     /// is relative to `text`. A link or embed query also replaces the `]]` straight after the caret.
     public func insert(_ text: String, selecting selection: NSRange) {

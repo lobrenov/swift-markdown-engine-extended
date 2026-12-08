@@ -136,7 +136,10 @@ final class TableCellEditor {
     /// The embedder's closures, which it replaces on every update.
     func syncCallbacks(from host: NativeTextView) {
         #if os(iOS)
-        if textView.inputAccessoryView !== host.inputAccessoryView { textView.inputAccessoryView = host.inputAccessoryView }
+        if textView.inputAccessoryView !== host.inputAccessoryView {
+            textView.inputAccessoryView = host.inputAccessoryView
+            if textView.isFirstResponder { textView.reloadInputViews() }
+        }
         #endif
         textView.onTaskMarkerMenu = host.onTaskMarkerMenu
         textView.onCalloutMenu = host.onCalloutMenu

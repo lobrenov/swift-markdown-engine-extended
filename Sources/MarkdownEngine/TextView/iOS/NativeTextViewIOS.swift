@@ -24,6 +24,10 @@ final class NativeTextView: UITextView {
     var onTaskMarkerMenu: ((TaskMarkerMenuRequest) -> Void)?
     /// See ``NativeTextViewWrapper/onCalloutMenu``.
     var onCalloutMenu: ((CalloutMenuRequest) -> Void)?
+    /// Fork: see ``NativeTextViewWrapper/onRightClickMenu``.
+    var onRightClickMenu: ((RightClickMenuRequest) -> Void)?
+    /// Fork: the blur under a table lifted for its menu (`liftTableGrid`).
+    var liftedTableBlur: UIView?
     /// See ``NativeTextViewWrapper/onTaskCheckboxToggle``.
     var onTaskCheckboxToggle: ((Character) -> Void)?
     /// See ``NativeTextViewWrapper/onTagClick``.
@@ -132,6 +136,8 @@ final class NativeTextView: UITextView {
     /// Fork: a table cell's editor reports its focus through its grid (`tableGridDidBecomeFirstResponder`).
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
+        // Fork: a table cell's typing undoes through the host's `TableEdit`s, never its own text undo manager.
+        if tableCell != nil, let manager = textUndoManager, manager.isUndoRegistrationEnabled { manager.disableUndoRegistration() }
         if became, !hidesSyntaxUnlessFocused {
             coordinator?.editingFocusDidChange(in: self)
             onFocusChange?(true)
@@ -233,9 +239,27 @@ final class NativeTextView: UITextView {
 
     /// Fork: a hardware keyboard's Tab and arrows in a table cell move as on the Mac (`TableGridView.handleKey`);
     /// ↓ or ↑ beside a table enters it.
+    /// Fork: presses a table key took; their ends are swallowed too.
+    private var tablePresses: Set<UIPress> = []
+
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        if presses.count == 1, let key = presses.first?.key, handlesTableKey(key) { return }
+        if presses.count == 1, let press = presses.first, let key = press.key, handlesTableKey(key) {
+            tablePresses.insert(press)
+            return
+        }
         super.pressesBegan(presses, with: event)
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = presses.subtracting(tablePresses)
+        tablePresses.subtract(presses)
+        if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = presses.subtracting(tablePresses)
+        tablePresses.subtract(presses)
+        if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
     }
 
     private func handlesTableKey(_ key: UIKey) -> Bool {
@@ -250,7 +274,7 @@ final class NativeTextView: UITextView {
         }
         guard let tableKey, coordinator?.completionOwner != .query else { return false }
         if let cell = tableCell, let grid = cell.grid { return grid.handleKey(tableKey, from: cell) }
-        guard configuration.liveTables, tableKey == .up || tableKey == .down else { return false }
+        guard configuration.liveTables, focusedTableCell == nil, tableKey == .up || tableKey == .down else { return false }
         return enterTable(down: tableKey == .down)
     }
 
@@ -294,7 +318,7 @@ final class NativeTextView: UITextView {
         }
     }
 
-    /// Press and hold on a task box, a callout title line or a drawn image opens its menu.
+    /// Press and hold on a task box, a callout title line, a drawn image or a live table's cell opens its menu.
     func handlePress(at point: CGPoint) {
         if let onTaskMarkerMenu, let hit = taskCheckboxHit(atViewPoint: point) {
             onTaskMarkerMenu(taskMarkerMenuRequest(for: hit))
@@ -302,6 +326,9 @@ final class NativeTextView: UITextView {
             showCalloutMenu(for: hit, onCalloutMenu)
         } else if let hit = imageEmbedHit(atViewPoint: point), let menu = imageEmbedMenu(for: hit.range) {
             showImageEmbedMenu(menu, at: point)
+        } else if let cell = tableCell, let grid = cell.grid {
+            // Fork: elsewhere in a table cell, the table's menu.
+            grid.showMenu(for: cell)
         }
     }
 
@@ -339,6 +366,19 @@ final class NativeTextView: UITextView {
         (onTaskMarkerMenu != nil && taskCheckboxHit(atViewPoint: point) != nil)
             || (onCalloutMenu != nil && calloutTitleHit(atViewPoint: point) != nil)
             || (imageEmbedMenu != nil && imageEmbedHit(atViewPoint: point) != nil)
+            || tableCell?.grid?.host?.onRightClickMenu != nil   // Fork
+    }
+
+    /// Fork: a touch on a live table's grid is the grid's: the text's own taps, presses and loupe leave it alone
+    /// (its scrolling doesn't).
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        if recognizer.view === self, recognizer !== panGestureRecognizer, !wideTableOverlays.isEmpty {
+            let point = recognizer.location(in: self)
+            if wideTableOverlays.values.contains(where: { $0.point(inside: $0.convert(point, from: self), with: nil) }) {
+                return false
+            }
+        }
+        return super.gestureRecognizerShouldBegin(recognizer)
     }
 
     // MARK: Layout
@@ -365,8 +405,11 @@ final class NativeTextView: UITextView {
         }
         layoutHeader()
         // Fork: the live grids follow a width change (rotation, the first layout).
-        if configuration.liveTables, !hidesSyntaxUnlessFocused, abs(textContainer.size.width - tableGridWidth) > 0.5 {
-            tableGridWidth = textContainer.size.width
+        // (Once the text can lay out: a width taken before then would leave the grids unbuilt.)
+        let width = textContainer.size.width
+        if configuration.liveTables, !hidesSyntaxUnlessFocused, layoutBridge != nil, coordinator?.didInitialFormatting == true,
+           width > 0, width < 1e6, abs(width - tableGridWidth) > 0.5 {
+            tableGridWidth = width
             _ = coordinator?.restyleTablesForWidthChange(in: self)
             updateWideTableOverlays(immediately: true)
         }

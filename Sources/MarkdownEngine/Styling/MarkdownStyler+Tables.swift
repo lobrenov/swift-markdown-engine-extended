@@ -353,7 +353,7 @@ extension MarkdownStyler {
         )
     }
 
-    /// The image a grid's reservation carries; nothing draws it.
+    /// Fork: the image a grid's reservation carries; nothing draws it.
     private static func placeholderImage(size: CGSize) -> PlatformImage {
         #if canImport(AppKit)
         NSImage(size: size)

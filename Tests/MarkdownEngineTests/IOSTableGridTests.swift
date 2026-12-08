@@ -111,6 +111,33 @@ struct IOSTableGridTests {
         #expect(try self.cell(editor, 1, 0).string == "1xyz")
     }
 
+    @Test func aRunOfTypingIsOneUndoStepAndTheCellKeepsNoUndoOfItsOwn() async throws {
+        let editor = try editor()
+        editor.textView.undoManager?.removeAllActions()
+        let grid = try grid(editor)
+        grid.focus(row: 1, column: 0)
+        let cell = try cell(editor, 1, 0)
+        await type("xyz", into: cell, editor)
+        #expect(cell.textUndoManager?.canUndo != true)
+        editor.textView.undoManager?.undo()
+        await editor.settle()
+        #expect(editor.textView.string == Self.source)
+        #expect(editor.textView.undoManager?.canUndo == false)
+        editor.textView.undoManager?.redo()
+        await editor.settle()
+        #expect(try self.cell(editor, 1, 0).textUndoManager?.canUndo != true)
+    }
+
+    @Test func theTextsOwnGesturesLeaveTheGridAlone() throws {
+        let editor = try editor()
+        let cell = try cell(editor, 1, 0)
+        let point = cell.convert(CGPoint(x: cell.bounds.midX, y: cell.bounds.midY), to: editor.textView)
+        let overlay = try #require(editor.textView.wideTableOverlays[0])
+        #expect(overlay.point(inside: overlay.convert(point, from: editor.textView), with: nil))
+        let outside = CGPoint(x: point.x, y: overlay.frame.minY - 20)
+        #expect(!overlay.point(inside: overlay.convert(outside, from: editor.textView), with: nil))
+    }
+
     @Test func hardwareTabAndArrowsMoveBetweenCells() async throws {
         let editor = try editor()
         let grid = try grid(editor)

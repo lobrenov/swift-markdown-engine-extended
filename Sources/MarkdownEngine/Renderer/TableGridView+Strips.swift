@@ -47,7 +47,12 @@ extension TableGridView {
         #if os(macOS)
         if handle(at: point) != nil { return true }
         #endif
-        return strip(at: point) != nil
+        #if os(iOS)
+        let onStrip = stripsShown && strip(at: point) != nil
+        #else
+        let onStrip = strip(at: point) != nil
+        #endif
+        return onStrip
             || CGRect(x: Self.gutter, y: Self.topMargin, width: layout.size.width, height: layout.size.height).contains(point)
     }
 
