@@ -281,7 +281,11 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         if isNodeSwitch {
             if let outgoingId = coordinator.documentId {
                 coordinator.scrollOffsets[outgoingId] = textView.contentOffset.y
+                // Fork: each document keeps its tables' sideways offsets; the incoming one's grids start afresh.
+                textView.tableScrollOffsetsByDocument[outgoingId] = textView.tableHorizontalScrollOffsets
             }
+            textView.removeAllWideTableOverlays()
+            textView.tableHorizontalScrollOffsets = textView.tableScrollOffsetsByDocument[documentId] ?? [:]
             coordinator.noteSelection(for: coordinator.documentId, in: textView)
             coordinator.documentId = documentId
             // Fork: typing undoes through UIKit's own manager, one for the view, so a switch starts it afresh.

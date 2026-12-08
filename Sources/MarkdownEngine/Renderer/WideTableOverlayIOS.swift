@@ -50,12 +50,19 @@ final class WideTableOverlay: UIScrollView, UIScrollViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// An offset set before the first layout, applied once the content has its size.
+    private var pendingOffset: CGFloat?
+
     override func layoutSubviews() {
         super.layoutSubviews()
         guard let documentView else { return }
         let size = CGSize(width: documentView.frame.width, height: bounds.height)
         if contentSize != size { contentSize = size }
         if contentOffset.y != 0 { contentOffset.y = 0 }
+        if let pendingOffset, contentSize.width > 0, bounds.width > 0 {
+            self.pendingOffset = nil
+            horizontalOffset = pendingOffset
+        }
     }
 
     /// A live table grid takes only its cells; the rest of its frame (the margins) is the text's.
@@ -67,6 +74,7 @@ final class WideTableOverlay: UIScrollView, UIScrollViewDelegate {
     var horizontalOffset: CGFloat {
         get { contentOffset.x + contentInset.left }
         set {
+            guard contentSize.width > 0, bounds.width > 0 else { pendingOffset = newValue; return }
             let maximum = max(0, contentSize.width - bounds.width + contentInset.left)
             contentOffset.x = min(max(0, newValue), maximum) - contentInset.left
         }

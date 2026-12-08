@@ -52,6 +52,8 @@ final class NativeTextView: UITextView {
     var wideTableOverlays: [Int: WideTableOverlay] = [:]
     /// Fork: each table's sideways scroll offset.
     var tableHorizontalScrollOffsets: [Int: CGFloat] = [:]
+    /// Fork: each document's `tableHorizontalScrollOffsets`, kept while another is shown.
+    var tableScrollOffsetsByDocument: [String: [Int: CGFloat]] = [:]
     /// Fork: each live grid's measured height by table ordinal, which the styler reserves.
     var tableGridHeights: [Int: CGFloat] = [:]
     var isUpdatingTableGrids = false
@@ -456,6 +458,8 @@ final class NativeTextView: UITextView {
     /// After the caret moves or the text changes, once UIKit has scrolled the caret into view. Requests made
     /// before it runs share it.
     func revealCaretAboveKeyboardBarSoon() {
+        // Fork: a table cell's caret is revealed by its host, which has the bar and scrolls.
+        if let host = tableCell?.grid?.host { return host.revealCaretAboveKeyboardBarSoon() }
         guard !isRevealPending else { return }
         isRevealPending = true
         DispatchQueue.main.async { [weak self] in
@@ -467,12 +471,15 @@ final class NativeTextView: UITextView {
     /// Scrolls the text, or the scroll view it sits in, so the caret clears the keyboard bar, which floats over
     /// the text above the keyboard.
     func revealCaretAboveKeyboardBar() {
-        guard isFirstResponder, let bar = keyboardBarHost?.view, let barScreen = bar.window?.screen,
-              let screen = window?.screen, let caret = selectedTextRange?.end else { return }
+        if let host = tableCell?.grid?.host { return host.revealCaretAboveKeyboardBar() }
+        // Fork: the caret is the focused table cell's while one has the keyboard.
+        let target = focusedTableCell?.textView ?? self
+        guard target.isFirstResponder, let bar = keyboardBarHost?.view, let barScreen = bar.window?.screen,
+              let screen = window?.screen, let caret = target.selectedTextRange?.end else { return }
         var view: UIView? = isScrollEnabled ? self : superview
         while let candidate = view, !(candidate is UIScrollView) { view = candidate.superview }
         guard let scrollView = view as? UIScrollView else { return }
-        let caretRect = convert(caretRect(for: caret), to: screen.coordinateSpace)
+        let caretRect = target.convert(target.caretRect(for: caret), to: screen.coordinateSpace)
         let barTop = bar.convert(bar.bounds, to: barScreen.coordinateSpace).minY
         let overlap = caretRect.maxY + Self.keyboardBarMargin - barTop
         guard overlap > 0 else { return }
