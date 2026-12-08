@@ -63,12 +63,23 @@ final class TableGridView: NSView {
     var dropGap: Int?
     /// The grip whose right-click menu is open: ringed like a selection.
     var menuHandle: TableHandle?
+    /// The open menu's Delete table is highlighted: the whole table is ringed.
+    var menuRingsTable = false
     /// The grip under the pointer, whose ring fades in (`ringHandle` and `ringAlpha` follow it, and fade out after it).
     var gripHover: TableHandle?
     var ringHandle: TableHandle?
     var ringAlpha: CGFloat = 0
     var fadeTimer: Timer?
     static let ringFadeDuration: TimeInterval = 0.15
+    /// The add strips: shown while the pointer is over the table, fading with `stripsAlpha`; the one under it.
+    var stripsShown = false
+    var stripsAlpha: CGFloat = 0
+    var stripsTimer: Timer?
+    var stripHover: TableStrip?
+    /// Where the strips' tooltips are.
+    var stripToolTipRects: [CGRect] = []
+    /// The cell that last had the keyboard, and its selection: a click on a strip takes it from the cell first.
+    var lastFocusedCell: CellFocus?
     /// What the cells were last laid out for; `update` does nothing while it still holds.
     private var appliedSignature: LayoutSignature?
     private var appliedConfig: ConfigSignature?
@@ -77,6 +88,7 @@ final class TableGridView: NSView {
 
     private struct ConfigSignature: Equatable {
         let theme: MarkdownEditorTheme
+        let table: MarkdownEditorConfiguration.TableStyle
         let font: String
         let extensions: String
         let wiki: AnyHashable
@@ -119,7 +131,7 @@ final class TableGridView: NSView {
     func update(table newTable: MarkdownTable, availableWidth: CGFloat) {
         guard let host else { return }
         let config = ConfigSignature(
-            theme: host.configuration.theme, font: "\(host.baseFont.fontName)|\(host.baseFont.pointSize)",
+            theme: host.configuration.theme, table: host.configuration.table, font: "\(host.baseFont.fontName)|\(host.baseFont.pointSize)",
             extensions: "\(host.configuration.extensionRegistry.fingerprint)",
             wiki: host.configuration.services.wikiLinks.fingerprint()
         )
@@ -157,7 +169,7 @@ final class TableGridView: NSView {
             newTable, baseFont: host.baseFont, theme: hostConfiguration.theme,
             codeBackgroundColor: hostConfiguration.services.syntaxHighlighter.backgroundColor(),
             latex: hostConfiguration.services.latex, availableWidth: availableWidth,
-            extensions: hostConfiguration.extensions, live: live
+            extensions: hostConfiguration.extensions, live: live, headerText: hostConfiguration.table.headerText
         ).layout
         let (widths, heights) = (layout.columnWidths, layout.rowContentHeights)
         for row in editors { for editor in row { editor.setContentWidth(widths[editor.column]) } }
@@ -168,8 +180,10 @@ final class TableGridView: NSView {
                                                width: widths[c] + 2 * hPad, height: heights[r] + 2 * vPad)
             }
         }
-        let size = CGSize(width: Self.gutter + layout.size.width, height: Self.topMargin + layout.size.height)
+        let size = CGSize(width: Self.gutter + layout.size.width + Self.stripReach,
+                          height: Self.topMargin + layout.size.height + Self.stripReach)
         if frame.size != size { setFrameSize(size) }
+        updateStripToolTips()
         needsDisplay = true
     }
 
@@ -201,33 +215,14 @@ final class TableGridView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let host, layout.columnWidths.isEmpty == false else { return }
         NSGraphicsContext.current?.saveGraphicsState()
-        defer { drawHandles(host: host) }
+        defer {
+            drawHandles(host: host)
+            drawStrips(host: host)
+        }
         NSGraphicsContext.current?.cgContext.translateBy(x: Self.gutter, y: Self.topMargin)
         defer { NSGraphicsContext.current?.restoreGraphicsState() }
-        let border = MarkdownStyler.TableLayout.borderWidth
-        let vPad = MarkdownStyler.TableLayout.cellVPadding
-        let muted = host.configuration.theme.mutedText.resolved(under: effectiveAppearance)
-        muted.withAlphaComponent(0.08).setFill()
-        NSBezierPath(rect: CGRect(x: border, y: border, width: layout.size.width - 2 * border,
-                                  height: layout.rowContentHeights[0] + 2 * vPad)).fill()
-        muted.withAlphaComponent(0.5).setStroke()
-        let outer = NSBezierPath(rect: CGRect(x: border / 2, y: border / 2, width: layout.size.width - border,
-                                              height: layout.size.height - border))
-        outer.lineWidth = border
-        outer.stroke()
-        let separators = NSBezierPath()
-        separators.lineWidth = border
-        for i in 1..<max(1, layout.columnWidths.count) {
-            let x = layout.columnLeft[i] - border / 2
-            separators.move(to: CGPoint(x: x, y: 0))
-            separators.line(to: CGPoint(x: x, y: layout.size.height))
-        }
-        for i in 1..<max(1, layout.rowContentHeights.count) {
-            let y = layout.rowTop[i] - border / 2
-            separators.move(to: CGPoint(x: 0, y: y))
-            separators.line(to: CGPoint(x: layout.size.width, y: y))
-        }
-        separators.stroke()
+        MarkdownStyler.drawTableFrame(layout, style: host.configuration.table, theme: host.configuration.theme,
+                                      appearance: effectiveAppearance)
     }
 
     // MARK: - Focus
@@ -254,11 +249,13 @@ final class TableGridView: NSView {
     func cellDidBecomeFocused(_ editor: TableCellEditor) {
         host?.focusedTableCell = editor
         host?.coalescingTableEdit = nil
+        hideStripsWhileEditing()
         cellLayoutMayHaveChanged(editor)
     }
 
     func cellDidResignFocus(_ editor: TableCellEditor) {
         if host?.focusedTableCell === editor { host?.focusedTableCell = nil }
+        lastFocusedCell = CellFocus(row: editor.row, column: editor.column, selection: editor.textView.selectedRange())
         host?.coalescingTableEdit = nil
         cellLayoutMayHaveChanged(editor)
     }
@@ -342,12 +339,7 @@ final class TableGridView: NSView {
         if let next = neighbour(of: editor, by: 1) {
             focus(row: next.row, column: next.column)
         } else {
-            var newTable = table
-            newTable.insertRow(at: newTable.rowCount)
-            host?.coalescingTableEdit = nil
-            commit(newTable, change: .insertRow(table.rowCount), actionName: "Add Row", beforeFocus: focusedCell,
-                   afterFocus: CellFocus(row: newTable.rowCount - 1, column: 0, selection: NSRange(location: 0, length: 0)))
-            focus(row: newTable.rowCount - 1, column: 0)
+            addRow()
         }
     }
 
@@ -380,6 +372,7 @@ final class TableGridView: NSView {
     private func cellDidChange(_ editor: TableCellEditor, text: String) {
         guard !isUpdating, let host else { return }
         needsRelayout = true
+        hideStripsWhileEditing()
         let old = table.cell(row: editor.row, column: editor.column)
         var newTable = table
         newTable.setCell(row: editor.row, column: editor.column, to: text)

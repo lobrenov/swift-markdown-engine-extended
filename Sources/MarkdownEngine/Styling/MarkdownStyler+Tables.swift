@@ -62,13 +62,19 @@ extension MarkdownStyler {
     private static let themeKeyLock = NSLock()
     private static var themeKeyCache: [String: String] = [:]
 
+    /// Fork: the table style's colour instances and corner radius, for the memo key.
+    private static func tableStyleIdentity(_ style: MarkdownEditorConfiguration.TableStyle) -> String {
+        [style.border, style.headerFill, style.headerText].map { $0.map { "\(ObjectIdentifier($0))" } ?? "-" }
+            .joined(separator: ",") + "|r\(style.cornerRadius)"
+    }
+
     private static func themeKeyPrefix(ctx: StylingContext, appearance: PlatformAppearance) -> String {
         let theme = ctx.configuration.theme
         let identity = "\(ctx.baseFont.fontName)|\(ctx.baseFont.pointSize)|\(appearance.cacheKey)|"
             + "\(ObjectIdentifier(theme.bodyText))|\(ObjectIdentifier(theme.mutedText))|"
             + "\(ObjectIdentifier(theme.highlightColor))|\(ObjectIdentifier(ctx.codeBackgroundColor))|"
             + "\(ObjectIdentifier(theme.latexLightModeText))|\(ObjectIdentifier(theme.latexDarkModeText))|"
-            + "\(ObjectIdentifier(type(of: ctx.services.latex)))"
+            + "\(ObjectIdentifier(type(of: ctx.services.latex)))|" + tableStyleIdentity(ctx.configuration.table)
 
         themeKeyLock.lock()
         if let cached = themeKeyCache[identity] {
@@ -91,6 +97,10 @@ extension MarkdownStyler {
             colorKey(theme.latexLightModeText, under: appearance),
             colorKey(theme.latexDarkModeText, under: appearance),
             "\(ObjectIdentifier(type(of: ctx.services.latex)))",
+            // Fork: the table style's colours and corners.
+            [ctx.configuration.table.border, ctx.configuration.table.headerFill, ctx.configuration.table.headerText]
+                .map { $0.map { colorKey($0, under: appearance) } ?? "-" }.joined(separator: ","),
+            "r\(ctx.configuration.table.cornerRadius)",
         ].joined(separator: "|")
 
         themeKeyLock.lock()
@@ -165,7 +175,8 @@ extension MarkdownStyler {
             latex: ctx.services.latex,
             appearance: appearance,
             availableWidth: availableWidth,
-            extensions: ctx.configuration.extensions
+            extensions: ctx.configuration.extensions,
+            style: ctx.configuration.table
         )
         tableImageCache.setObject(image, forKey: key, cost: tableImageCost(image.size))
         return (image, true)
@@ -314,16 +325,18 @@ extension MarkdownStyler {
         let source = ctx.nsText.substring(with: token.range)
         guard let parsed = tableMeta(for: source).parsed else { return }
         let containerWidth = effectiveContainerWidth(for: ctx)
+        // The grid's add strips take room right of and below the table.
+        let available = containerWidth - TableGridView.stripReach
         let layout = tableLayout(
             parsed, baseFont: ctx.baseFont, theme: ctx.configuration.theme,
             codeBackgroundColor: ctx.codeBackgroundColor, latex: ctx.services.latex,
-            availableWidth: containerWidth, extensions: ctx.configuration.extensions
+            availableWidth: available, extensions: ctx.configuration.extensions
         ).layout
         let host = ctx.layoutBridge?.firstTextContainer?.textView as? NativeTextView
         // A measured height is the whole reservation, scroller strip included.
         let measured = host?.tableGridHeights[ordinal]
-        let height = measured ?? layout.size.height
-        let isWide = measured == nil && layout.size.width - containerWidth > max(layout.size.width.ulp, containerWidth.ulp) * 8
+        let height = measured ?? layout.size.height + TableGridView.stripReach
+        let isWide = measured == nil && layout.size.width - available > max(layout.size.width.ulp, available.ulp) * 8
         let bounds = CGRect(x: 0, y: 0, width: layout.size.width, height: height)
         _ = appendRenderedStandaloneBlock(
             for: token,
@@ -546,7 +559,9 @@ extension MarkdownStyler {
         latex: any LatexRenderer,
         availableWidth: CGFloat,
         extensions: [any MarkdownExtension] = [],
-        live: LiveCellMetrics? = nil
+        live: LiveCellMetrics? = nil,
+        // Fork: the header's text colour (`TableStyle.headerText`).
+        headerText: PlatformColor? = nil
     ) -> (layout: TableLayout, header: [NSAttributedString], body: [[NSAttributedString]]) {
         let columnCount = table.alignments.count
         let cellHPadding = TableLayout.cellHPadding
@@ -555,9 +570,12 @@ extension MarkdownStyler {
         let minColumnContentWidth: CGFloat = 16
 
         // Pre-format every cell so width measurement and drawing share one NSAttributedString.
+        // Fork: the header's text colour.
+        var headerTheme = theme
+        if let headerText { headerTheme.bodyText = headerText }
         let headerCells = table.header.map {
             formattedCellString(
-                $0, baseFont: baseFont, header: true, theme: theme,
+                $0, baseFont: baseFont, header: true, theme: headerTheme,
                 codeBackgroundColor: codeBackgroundColor, latex: latex,
                 extensions: extensions
             )
@@ -707,63 +725,26 @@ extension MarkdownStyler {
         latex: any LatexRenderer,
         appearance: PlatformAppearance,
         availableWidth: CGFloat,
-        extensions: [any MarkdownExtension] = []
+        extensions: [any MarkdownExtension] = [],
+        // Fork: the frame, lines, header and corners.
+        style: MarkdownEditorConfiguration.TableStyle = .init()
     ) -> PlatformImage {
         let columnCount = table.alignments.count
         let cellHPadding = TableLayout.cellHPadding
         let cellVPadding = TableLayout.cellVPadding
         let borderWidth = TableLayout.borderWidth
-        // Resolve under the real appearance: `.withAlphaComponent()` freezes a dynamic color otherwise.
-        func mutedColor(alpha: CGFloat) -> PlatformColor {
-            theme.mutedText.resolved(under: appearance).withAlphaComponent(alpha)
-        }
-        let borderColor = mutedColor(alpha: 0.5)
         let (layout, headerCells, bodyCells) = tableLayout(
             table, baseFont: baseFont, theme: theme, codeBackgroundColor: codeBackgroundColor,
-            latex: latex, availableWidth: availableWidth, extensions: extensions
+            latex: latex, availableWidth: availableWidth, extensions: extensions, headerText: style.headerText
         )
         let (size, columnLeft, rowTop, rowContentHeights) = (layout.size, layout.columnLeft, layout.rowTop, layout.rowContentHeights)
-        let rowCount = layout.rowContentHeights.count
 
         let alignments = table.alignments
-        let headerFill = mutedColor(alpha: 0.08)
 
         // Flipped image so AppKit handles the y-flip; a manual transform mirror would flip glyphs too.
         return drawnImage(size: size) {
-            // Header row fill
-            headerFill.setFill()
-            PlatformBezierPath(rect: CGRect(
-                x: borderWidth,
-                y: borderWidth,
-                width: size.width - 2 * borderWidth,
-                height: rowContentHeights[0] + 2 * cellVPadding
-            )).fill()
-
-            // Outer border
-            borderColor.setStroke()
-            let outer = PlatformBezierPath(rect: CGRect(
-                x: borderWidth / 2,
-                y: borderWidth / 2,
-                width: size.width - borderWidth,
-                height: size.height - borderWidth
-            ))
-            outer.lineWidth = borderWidth
-            outer.stroke()
-
-            // Internal separators
-            let separators = PlatformBezierPath()
-            separators.lineWidth = borderWidth
-            for i in 1..<columnCount {
-                let x = columnLeft[i] - borderWidth / 2
-                separators.move(to: CGPoint(x: x, y: 0))
-                separators.line(to: CGPoint(x: x, y: size.height))
-            }
-            for i in 1..<rowCount {
-                let y = rowTop[i] - borderWidth / 2
-                separators.move(to: CGPoint(x: 0, y: y))
-                separators.line(to: CGPoint(x: size.width, y: y))
-            }
-            separators.stroke()
+            // Fork: the header fill, frame and lines, in the table style (upstream's muted tints when unset).
+            drawTableFrame(layout, style: style, theme: theme, appearance: appearance)
 
             func drawCell(_ s: NSAttributedString, col: Int, row: Int) {
                 guard col < columnCount else { return }
@@ -803,6 +784,52 @@ extension MarkdownStyler {
                 }
             }
         }
+    }
+
+    /// Fork: a table's header fill, lines and frame in `style`'s colours and corners, drawn in the current context
+    /// with the table's top left at the origin (flipped). Colours resolve under `appearance`: `.withAlphaComponent()`
+    /// freezes a dynamic colour otherwise.
+    static func drawTableFrame(_ layout: TableLayout, style: MarkdownEditorConfiguration.TableStyle,
+                               theme: MarkdownEditorTheme, appearance: PlatformAppearance) {
+        #if canImport(AppKit)
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        #else
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        #endif
+        guard layout.columnWidths.isEmpty == false else { return }
+        let width = TableLayout.borderWidth
+        let size = layout.size
+        let muted = theme.mutedText.resolved(under: appearance)
+        let line = (style.border?.resolved(under: appearance) ?? muted.withAlphaComponent(0.5)).cgColor
+        let fill = (style.headerFill?.resolved(under: appearance) ?? muted.withAlphaComponent(0.08)).cgColor
+        let bounds = CGRect(origin: .zero, size: size)
+        let radius = max(0, min(style.cornerRadius, size.width / 2, size.height / 2))
+        context.saveGState()
+        context.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.clip()
+        context.setFillColor(fill)
+        context.fill(CGRect(x: width, y: width, width: size.width - 2 * width,
+                            height: layout.rowContentHeights[0] + 2 * TableLayout.cellVPadding))
+        context.setStrokeColor(line)
+        context.setLineWidth(width)
+        for i in 1..<max(1, layout.columnWidths.count) {
+            let x = layout.columnLeft[i] - width / 2
+            context.move(to: CGPoint(x: x, y: 0))
+            context.addLine(to: CGPoint(x: x, y: size.height))
+        }
+        for i in 1..<max(1, layout.rowContentHeights.count) {
+            let y = layout.rowTop[i] - width / 2
+            context.move(to: CGPoint(x: 0, y: y))
+            context.addLine(to: CGPoint(x: size.width, y: y))
+        }
+        context.strokePath()
+        context.restoreGState()
+        let inner = max(0, radius - width / 2)
+        context.addPath(CGPath(roundedRect: bounds.insetBy(dx: width / 2, dy: width / 2), cornerWidth: inner,
+                               cornerHeight: inner, transform: nil))
+        context.setStrokeColor(line)
+        context.setLineWidth(width)
+        context.strokePath()
     }
 
     // MARK: - Scrollable table helpers
