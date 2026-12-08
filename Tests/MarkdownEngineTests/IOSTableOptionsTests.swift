@@ -79,6 +79,42 @@ struct IOSTableOptionsTests {
         }
     }
 
+    @Test func theKeyboardPassesStraightToTheNextCell() async throws {
+        // Each action from a cell: the cell that had the keyboard is still in the grid when it lets go, so the
+        // keyboard never drops between them.
+        let source = "| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n"
+        for (title, row, column) in [("Delete row", 1, 1), ("Delete row", 2, 1), ("Delete column", 1, 1), ("Delete column", 1, 2),
+                                      ("Insert above", 2, 2), ("Insert left", 2, 2)] {
+            let editor = try IOSEditorHarness(source) { $0.liveTables = true }
+            editor.proxy.coordinator = editor.textView.delegate as? NativeTextViewCoordinator
+            try grid(editor).focus(row: row, column: column)
+            await editor.settle()
+            let options = try #require(editor.proxy.tableOptions)
+            let grid = try grid(editor)
+            var droppedOut = false
+            let observer = NotificationCenter.default.addObserver(forName: UITextView.textDidEndEditingNotification, object: nil, queue: nil) { note in
+                MainActor.assumeIsolated {
+                    if !grid.editors.joined().contains(where: { $0.textView === note.object as? UIView }) { droppedOut = true }
+                }
+            }
+            try item(options, title).action()
+            NotificationCenter.default.removeObserver(observer)
+            await editor.settle()
+            #expect(!droppedOut, "\(title) from \(row), \(column)")
+            #expect(editor.textView.focusedTableCell != nil, "\(title) from \(row), \(column)")
+        }
+    }
+
+    @Test func everyCellTakesTheTableInputView() async throws {
+        let editor = try editor()
+        let panel = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 291))
+        editor.proxy.tableInputView = panel
+        #expect(try grid(editor).editor(row: 1, column: 0)?.textView.inputView === panel)
+        #expect(editor.textView.inputView !== panel, "the text keeps the keyboard")
+        editor.proxy.tableInputView = nil
+        #expect(try grid(editor).editor(row: 1, column: 0)?.textView.inputView == nil)
+    }
+
     @Test func deleteTableGivesTheTextTheKeyboardAsOneUndoStep() async throws {
         let editor = try editor()
         try item(try await options(editor, 0, 0), "Delete table").action()

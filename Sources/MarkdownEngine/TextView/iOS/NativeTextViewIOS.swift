@@ -75,6 +75,16 @@ final class NativeTextView: UITextView {
     }
     /// Fork: for a table cell's editor, the cell it is.
     weak var tableCell: TableCellEditor?
+    /// Fork: the input view every table cell takes while it has the keyboard (``SlashCommandProxy/tableInputView``).
+    var tableInputView: UIView? {
+        didSet { if tableInputView !== oldValue { focusedTableCell?.textView.reloadInputViews() } }
+    }
+
+    /// Fork: a table cell's is its host's `tableInputView` while there is one.
+    override var inputView: UIView? {
+        get { tableCell?.grid?.host?.tableInputView ?? super.inputView }
+        set { super.inputView = newValue }
+    }
     /// Fork: the table edit whose typing the next typed edit in the same cell continues (`+TableGrid`).
     var coalescingTableEdit: TableEdit?
 

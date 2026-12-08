@@ -128,6 +128,10 @@ extension TableGridView {
         host?.coalescingTableEdit = nil
         let focus = focusedCell
         let after = focus.map { Self.focus($0, after: change, in: newTable) }
+        // The keyboard passes to the cell that will hold the caret before the change can drop the one that has it.
+        if let focus, let after, focus.row != after.row || focus.column != after.column {
+            self.focus(row: after.row, column: after.column)
+        }
         commit(newTable, change: change, actionName: actionName, beforeFocus: focus, afterFocus: after)
         if let after { self.focus(row: after.row, column: after.column, selection: after.selection) }
         needsDisplay = true
