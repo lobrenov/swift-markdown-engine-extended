@@ -41,7 +41,8 @@ extension NativeTextView {
         defer {
             isEditingTableText = false
             coordinator.isProgrammaticEdit = false
-            manager?.enableUndoRegistration()
+            // Fork: UIKit's text undo manager may re-enable registration itself during the edit.
+            if manager?.isUndoRegistrationEnabled == false { manager?.enableUndoRegistration() }
         }
         guard shouldChangeText(in: range, replacementString: text) else { return }
         optionalTextStorage?.replaceCharacters(in: range, with: text)
@@ -205,10 +206,6 @@ extension NativeTextView {
         }
         return accepted
     }
-}
-
-#if os(macOS)
-extension NativeTextView {
 
     /// Whether the document has grids.
     var hasTableGrids: Bool { !wideTableOverlays.isEmpty }
@@ -235,7 +232,7 @@ extension NativeTextView {
 
     /// One pass; the paragraphs to restyle, or nil when there is nothing to reconcile.
     private func reconcileTableGrids() -> [NSRange]? {
-        guard let storage = textStorage, let bridge = layoutBridge, let container = bridge.firstTextContainer,
+        guard let storage = optionalTextStorage, let bridge = layoutBridge, let container = bridge.firstTextContainer,
               let coordinator = delegate as? NativeTextViewCoordinator else {
             removeAllWideTableOverlays()
             return nil
@@ -248,7 +245,7 @@ extension NativeTextView {
             return nil
         }
         let breakout = configuration.readingWidth != nil
-        let host: NSView = breakout ? (superview ?? self) : self
+        let host: PlatformView = breakout ? (superview ?? self) : self
         let hostBounds = host.bounds
         let viewWidth = hostBounds.width
         let text = string as NSString
@@ -286,7 +283,7 @@ extension NativeTextView {
             grid.ordinal = ordinal
             // In breakout the overlay lives in the container and spans its visible width, so the column's left
             // edge is measured from the container's visible left (the text view sits at the container's origin).
-            let anchorTopLeft = NSPoint(x: textContainerOrigin.x + anchorRect.minX, y: textContainerOrigin.y + anchorRect.minY)
+            let anchorTopLeft = CGPoint(x: textContainerOrigin.x + anchorRect.minX, y: textContainerOrigin.y + anchorRect.minY)
             let anchorInHost = convert(anchorTopLeft, to: host)
             let columnLeft = breakout ? anchorInHost.x - hostBounds.minX : anchorTopLeft.x
             // The table grows with its content up to the editor's width: the text column's, or all of it in a reading
@@ -307,9 +304,9 @@ extension NativeTextView {
             }
 
             // The overlay reaches into the gutter left of the table and the margin above it, where the grips are.
-            let overlayFrame: NSRect = breakout
-                ? NSRect(x: hostBounds.minX, y: anchorInHost.y - topMargin, width: viewWidth, height: totalHeight)
-                : NSRect(x: columnLeft - gutter, y: anchorTopLeft.y - topMargin,
+            let overlayFrame: CGRect = breakout
+                ? CGRect(x: hostBounds.minX, y: anchorInHost.y - topMargin, width: viewWidth, height: totalHeight)
+                : CGRect(x: columnLeft - gutter, y: anchorTopLeft.y - topMargin,
                          width: containerWidth + gutter, height: totalHeight)
             if !overlay.frame.equalTo(overlayFrame) {
                 host.setNeedsDisplay(overlay.frame)
@@ -325,6 +322,31 @@ extension NativeTextView {
         }
         return mismatched
     }
+
+    /// ↓ (`above`) on the line straight above a table, or ↑ on the one below it, enters its first or last row.
+    /// False when the caret isn't there.
+    func enterTable(down: Bool) -> Bool {
+        guard currentSelectedRange.length == 0,
+              let grid = firstTableGrid(adjacentToCaretMovingDown: down) else { return false }
+        grid.focus(row: down ? 0 : grid.table.rowCount - 1, column: 0, selection: NSRange(location: 0, length: 0))
+        return true
+    }
+
+    private func firstTableGrid(adjacentToCaretMovingDown down: Bool) -> TableGridView? {
+        guard let coordinator else { return nil }
+        let text = string as NSString
+        let caret = min(currentSelectedRange.location, text.length)
+        let line = text.lineRange(for: NSRange(location: caret, length: 0))
+        for (ordinal, token) in coordinator.parsedDocument(for: string).tableTokens.enumerated() {
+            let touches = down ? NSMaxRange(line) == token.range.location : line.location == NSMaxRange(token.range) + 1
+            if touches { return tableGrid(ordinal: ordinal) }
+        }
+        return nil
+    }
+}
+
+#if os(macOS)
+extension NativeTextView {
 
     /// Shows the grips of the row and column under the pointer, from the text view's own mouse-moved events (they
     /// reach it through the grids' overlays). True when the pointer is over a grip, with an open hand set, or an add
@@ -344,35 +366,11 @@ extension NativeTextView {
         return overGrip || overStrip
     }
 
-    /// ↓ (`above`) on the line straight above a table, or ↑ on the one below it, enters its first or last row.
-    /// False when the caret isn't there.
+    /// ↓ or ↑ by selector: `enterTable(down:)`.
     func enterTable(from selector: Selector) -> Bool {
         let down = selector == #selector(NSResponder.moveDown(_:))
-        guard down || selector == #selector(NSResponder.moveUp(_:)), selectedRange().length == 0,
-              let grid = firstTableGrid(adjacentToCaretMovingDown: down) else { return false }
-        grid.focus(row: down ? 0 : grid.table.rowCount - 1, column: 0, selection: NSRange(location: 0, length: 0))
-        return true
+        guard down || selector == #selector(NSResponder.moveUp(_:)) else { return false }
+        return enterTable(down: down)
     }
-
-    private func firstTableGrid(adjacentToCaretMovingDown down: Bool) -> TableGridView? {
-        guard let coordinator else { return nil }
-        let text = string as NSString
-        let caret = min(selectedRange().location, text.length)
-        let line = text.lineRange(for: NSRange(location: caret, length: 0))
-        for (ordinal, token) in coordinator.parsedDocument(for: string).tableTokens.enumerated() {
-            let touches = down ? NSMaxRange(line) == token.range.location : line.location == NSMaxRange(token.range) + 1
-            if touches { return tableGrid(ordinal: ordinal) }
-        }
-        return nil
-    }
-}
-#else
-extension NativeTextView {
-
-    /// iOS draws a table as one image: no table has a grid.
-    var hasTableGrids: Bool { false }
-    func tableGrid(ordinal: Int) -> TableGridView? { nil }
-    func performTableGridUpdate() {}
-    func updateWideTableOverlays(immediately: Bool = false) {}
 }
 #endif

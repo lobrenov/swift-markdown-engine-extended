@@ -299,26 +299,46 @@ final class TableGridView: PlatformView {
 
     private static let listLine = try! NSRegularExpression(pattern: #"^[ \t]*(?:>[ \t]*)*(?:(?:\d+[.)])|[-•*+])[ \t]+"#)
 
+    /// A key the grid moves by.
+    enum Key {
+        case tab, backtab, up, down, left, right
+    }
+
     #if os(macOS)
-    /// Tab, Shift-Tab and the arrows in a cell, per the table's keys. False leaves the key to the editor.
+    /// Tab, Shift-Tab and the arrows by selector: `handleKey`.
     func handleCommand(_ selector: Selector, from editor: TableCellEditor) -> Bool {
+        let key: Key? = switch selector {
+        case #selector(NSResponder.insertTab(_:)): .tab
+        case #selector(NSResponder.insertBacktab(_:)): .backtab
+        case #selector(NSResponder.moveUp(_:)): .up
+        case #selector(NSResponder.moveDown(_:)): .down
+        case #selector(NSResponder.moveLeft(_:)): .left
+        case #selector(NSResponder.moveRight(_:)): .right
+        default: nil
+        }
+        return key.map { handleKey($0, from: editor) } ?? false
+    }
+    #endif
+
+    /// Tab, Shift-Tab and the arrows in a cell, per the table's keys. False leaves the key to the editor.
+    func handleKey(_ key: Key, from editor: TableCellEditor) -> Bool {
         let textView = editor.textView
         let selection = textView.currentSelectedRange
         let length = (textView.string as NSString).length
-        switch selector {
-        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+        switch key {
+        case .tab, .backtab:
             if isOnListLine(textView) { return false }
-            if selector == #selector(NSResponder.insertTab(_:)) { tabForward(from: editor) } else { tabBackward(from: editor) }
+            if key == .tab { tabForward(from: editor) } else { tabBackward(from: editor) }
             return true
-        case #selector(NSResponder.moveUp(_:)):
+        case .up:
             guard selection.length == 0, isOnEdgeLine(textView, first: true) else { return false }
             moveVertically(from: editor, up: true)
             return true
-        case #selector(NSResponder.moveDown(_:)):
+        case .down:
             guard selection.length == 0, isOnEdgeLine(textView, first: false) else { return false }
             moveVertically(from: editor, up: false)
             return true
-        case #selector(NSResponder.moveLeft(_:)):
+        case .left:
             guard selection == NSRange(location: 0, length: 0) else { return false }
             if let previous = neighbour(of: editor, by: -1) {
                 focus(row: previous.row, column: previous.column)
@@ -326,7 +346,7 @@ final class TableGridView: PlatformView {
                 host?.leaveTable(ordinal: ordinal, above: true)
             }
             return true
-        case #selector(NSResponder.moveRight(_:)):
+        case .right:
             guard selection == NSRange(location: length, length: 0) else { return false }
             if let next = neighbour(of: editor, by: 1) {
                 focus(row: next.row, column: next.column, selection: NSRange(location: 0, length: 0))
@@ -334,11 +354,8 @@ final class TableGridView: PlatformView {
                 host?.leaveTable(ordinal: ordinal, above: false)
             }
             return true
-        default:
-            return false
         }
     }
-    #endif
 
     private func isOnListLine(_ textView: NativeTextView) -> Bool {
         let text = textView.string as NSString
@@ -350,9 +367,19 @@ final class TableGridView: PlatformView {
     private func isOnEdgeLine(_ textView: NativeTextView, first: Bool) -> Bool {
         let length = (textView.string as NSString).length
         let edge = NSRange(location: first ? 0 : length, length: 0)
-        let caret = textView.anchorRect(forCharacterRange: textView.currentSelectedRange)
-        let reference = textView.anchorRect(forCharacterRange: edge)
+        let caret = caretRect(textView, textView.currentSelectedRange)
+        let reference = caretRect(textView, edge)
         return abs(caret.midY - reference.midY) < 2
+    }
+
+    /// A range's first line rect, as a menu anchors to it; on iOS an empty range's is its caret's.
+    private func caretRect(_ textView: NativeTextView, _ range: NSRange) -> CGRect {
+        #if os(iOS)
+        if range.length == 0, let position = textView.position(from: textView.beginningOfDocument, offset: range.location) {
+            return textView.convert(textView.caretRect(for: position), to: nil)
+        }
+        #endif
+        return textView.anchorRect(forCharacterRange: range)
     }
 
     private func neighbour(of editor: TableCellEditor, by step: Int) -> (row: Int, column: Int)? {
@@ -383,7 +410,7 @@ final class TableGridView: PlatformView {
             host?.leaveTable(ordinal: ordinal, above: up)
             return
         }
-        let caret = editor.textView.anchorRect(forCharacterRange: editor.textView.currentSelectedRange)
+        let caret = caretRect(editor.textView, editor.textView.currentSelectedRange)
         #if os(macOS)
         let inWindow = window?.convertFromScreen(caret) ?? caret
         #else

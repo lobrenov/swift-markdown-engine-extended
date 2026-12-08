@@ -221,11 +221,10 @@ extension NativeTextViewCoordinator {
         }
 
         // Reconcile wide-table overlays after layout settles.
-        #if os(macOS)
+        // Fork: on iOS too, for the live grids.
         if let nativeTextView = textView as? NativeTextView {
             nativeTextView.updateWideTableOverlays()
         }
-        #endif
     }
 
     /// Fork: sets a table cell's column alignment on every paragraph (the styler's paragraph styles are left-aligned).
@@ -294,12 +293,11 @@ extension NativeTextViewCoordinator {
         // Width-specific callers already have the exact new wide-table anchor
         // set and reconcile it after the one full height layout. Ordinary
         // styling still uses the coalesced storage-discovery path.
-        #if os(macOS)
+        // Fork: on iOS too, for the live grids.
         if case .all = content,
            let nativeTextView = textView as? NativeTextView {
             nativeTextView.updateWideTableOverlays()
         }
-        #endif
         return wideTableAnchorRanges
     }
 

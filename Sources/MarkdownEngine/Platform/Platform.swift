@@ -236,7 +236,9 @@ extension UITextView {
         guard let string, NSMaxRange(range) <= textStorage.length else { return true }
         let previous = textStorage.attributedSubstring(from: range)
         let changed = NSRange(location: range.location, length: (string as NSString).length)
-        undoManager?.registerUndo(withTarget: self) { textView in
+        // Fork: a table cell's `undoManager` is the document's; its own edits stay with its own text undo.
+        let manager = (self as? NativeTextView)?.textUndoManager ?? undoManager
+        manager?.registerUndo(withTarget: self) { textView in
             guard textView.shouldChangeText(in: changed, replacementString: previous.string) else { return }
             textView.textStorage.replaceCharacters(in: changed, with: previous)
             textView.didChangeText()

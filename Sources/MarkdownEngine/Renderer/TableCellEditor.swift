@@ -86,6 +86,7 @@ final class TableCellEditor {
         textView.dataDetectorTypes = []
         textView.smartDashesType = .no
         textView.smartQuotesType = .no
+        textView.textUndoManager?.disableUndoRegistration()
         #endif
         textView.tableCell = self
         syncConfiguration(from: host)
@@ -134,6 +135,9 @@ final class TableCellEditor {
 
     /// The embedder's closures, which it replaces on every update.
     func syncCallbacks(from host: NativeTextView) {
+        #if os(iOS)
+        if textView.inputAccessoryView !== host.inputAccessoryView { textView.inputAccessoryView = host.inputAccessoryView }
+        #endif
         textView.onTaskMarkerMenu = host.onTaskMarkerMenu
         textView.onCalloutMenu = host.onCalloutMenu
         textView.onTagClick = host.onTagClick

@@ -48,14 +48,29 @@ final class NativeTextView: UITextView {
     /// What the selection and text delegates are reacting to: typing or a tap.
     var inputKind: EditorInputKind = .other
 
+    /// Fork: the live table grids, each in its scroll view, by table ordinal (`+TableGrid`).
+    var wideTableOverlays: [Int: WideTableOverlay] = [:]
+    /// Fork: each table's sideways scroll offset.
+    var tableHorizontalScrollOffsets: [Int: CGFloat] = [:]
+    /// Fork: each live grid's measured height by table ordinal, which the styler reserves.
+    var tableGridHeights: [Int: CGFloat] = [:]
+    var isUpdatingTableGrids = false
+    var pendingWideTableOverlayUpdate = false
+    /// Fork: the text container width the grids were last laid out for.
+    private var tableGridWidth: CGFloat = 0
     /// Fork: a table edit is in progress (`+TableGrid`).
     var isEditingTableText = false
     /// Fork: a table cell's editor hides syntax like a read-only view until it has the keyboard.
     var hidesSyntaxUnlessFocused = false
     /// Fork: a table cell's editor has the keyboard.
     var hasEditingFocus = false
-    /// Fork: the table cell editor that has the keyboard (`+TableGrid`).
-    weak var focusedTableCell: TableCellEditor?
+    /// Fork: the table cell editor that has the keyboard (`+TableGrid`). The editor reports focus while one does.
+    weak var focusedTableCell: TableCellEditor? {
+        didSet {
+            guard focusedTableCell !== oldValue else { return }
+            onFocusChange?(focusedTableCell != nil || isFirstResponder)
+        }
+    }
     /// Fork: for a table cell's editor, the cell it is.
     weak var tableCell: TableCellEditor?
     /// Fork: the table edit whose typing the next typed edit in the same cell continues (`+TableGrid`).
@@ -112,23 +127,32 @@ final class NativeTextView: UITextView {
     private var coordinator: NativeTextViewCoordinator? { delegate as? NativeTextViewCoordinator }
 
     /// The caret's syntax shows only while the keyboard is up (`revealsSyntax`).
+    /// Fork: a table cell's editor reports its focus through its grid (`tableGridDidBecomeFirstResponder`).
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
-        if became {
+        if became, !hidesSyntaxUnlessFocused {
             coordinator?.editingFocusDidChange(in: self)
             onFocusChange?(true)
         }
-        return became
+        return tableGridDidBecomeFirstResponder(became)
     }
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned {
+        if resigned, !hidesSyntaxUnlessFocused {
             coordinator?.editingFocusDidChange(in: self)
             onFocusChange?(false)
         }
-        return resigned
+        return tableGridDidResignFirstResponder(resigned)
     }
+
+    /// Fork: a table cell's undo is the document's, where its table edits are; its own text undo records nothing.
+    override var undoManager: UndoManager? {
+        tableCell?.grid?.host?.undoManager ?? super.undoManager
+    }
+
+    /// Fork: the text view's own undo manager, which `shouldChangeText` registers edits with.
+    var textUndoManager: UndoManager? { super.undoManager }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -141,8 +165,11 @@ final class NativeTextView: UITextView {
         guard hasPendingFocusRequest, let requestedFocus, window != nil else { return }
         // Consumed first: the responder calls report back to the embedder.
         hasPendingFocusRequest = false
-        if requestedFocus, !isFirstResponder {
+        // Fork: a table cell with the keyboard is the editor's focus.
+        if requestedFocus, !isFirstResponder, focusedTableCell == nil {
             becomeFirstResponder()
+        } else if !requestedFocus, let cell = focusedTableCell {
+            cell.textView.resignFirstResponder()
         } else if !requestedFocus, isFirstResponder {
             resignFirstResponder()
         }
@@ -197,7 +224,32 @@ final class NativeTextView: UITextView {
     }
 
     @objc func outdent() {
+        // Fork: in a table cell, Shift-Tab goes to the previous cell (off a list line).
+        if let cell = tableCell, let grid = cell.grid, grid.handleKey(.backtab, from: cell) { return }
         _ = coordinator?.handleBacktab(self)
+    }
+
+    /// Fork: a hardware keyboard's Tab and arrows in a table cell move as on the Mac (`TableGridView.handleKey`);
+    /// ↓ or ↑ beside a table enters it.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.count == 1, let key = presses.first?.key, handlesTableKey(key) { return }
+        super.pressesBegan(presses, with: event)
+    }
+
+    private func handlesTableKey(_ key: UIKey) -> Bool {
+        guard key.modifierFlags.intersection([.shift, .control, .alternate, .command]).isEmpty else { return false }
+        let tableKey: TableGridView.Key? = switch key.keyCode {
+        case .keyboardTab: .tab
+        case .keyboardUpArrow: .up
+        case .keyboardDownArrow: .down
+        case .keyboardLeftArrow: .left
+        case .keyboardRightArrow: .right
+        default: nil
+        }
+        guard let tableKey, coordinator?.completionOwner != .query else { return false }
+        if let cell = tableCell, let grid = cell.grid { return grid.handleKey(tableKey, from: cell) }
+        guard configuration.liveTables, tableKey == .up || tableKey == .down else { return false }
+        return enterTable(down: tableKey == .down)
     }
 
     /// ↑/↓ move through an open query's menu, ↵ confirms, esc closes, as on macOS (`+Completion`).
@@ -310,6 +362,12 @@ final class NativeTextView: UITextView {
             textContainer.size.height = .greatestFiniteMagnitude
         }
         layoutHeader()
+        // Fork: the live grids follow a width change (rotation, the first layout).
+        if configuration.liveTables, !hidesSyntaxUnlessFocused, abs(textContainer.size.width - tableGridWidth) > 0.5 {
+            tableGridWidth = textContainer.size.width
+            _ = coordinator?.restyleTablesForWidthChange(in: self)
+            updateWideTableOverlays(immediately: true)
+        }
         // Fork: images fit the width once it's known.
         RunLoop.main.perform { [weak self] in
             MainActor.assumeIsolated {
@@ -482,6 +540,16 @@ private final class EditorGestures: NSObject, UIGestureRecognizerDelegate {
     @objc private func pressed(_ recognizer: UILongPressGestureRecognizer) {
         guard recognizer.state == .began else { return }
         textView?.handlePress(at: recognizer.location(in: textView))
+    }
+
+    /// Fork: a touch in a live table's grid is the grid's: its cells are editors with their own taps.
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var view = touch.view
+        while let current = view, current !== textView {
+            if current is WideTableOverlay { return false }
+            view = current.superview
+        }
+        return true
     }
 
     func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {

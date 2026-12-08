@@ -175,11 +175,7 @@ extension NativeTextViewCoordinator {
 
     /// Fork: the coordinator the embedder's commands act on: the table cell that has the keyboard, else this one.
     var inputTarget: NativeTextViewCoordinator {
-        #if os(macOS)
         (textView as? NativeTextView)?.focusedTableCell?.coordinator ?? self
-        #else
-        self
-        #endif
     }
 
     private static let slashQueryStops = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "/"))

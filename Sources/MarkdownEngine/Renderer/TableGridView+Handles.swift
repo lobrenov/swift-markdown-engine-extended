@@ -127,13 +127,6 @@ extension TableGridView {
         }
     }
 
-    /// Whether a click at `point` is the grid's: on its grips or anywhere in the table, borders and padding included;
-    /// the margins around the grips belong to the text.
-    func claims(_ point: CGPoint) -> Bool {
-        handle(at: point) != nil || strip(at: point) != nil
-            || CGRect(x: Self.gutter, y: Self.topMargin, width: layout.size.width, height: layout.size.height).contains(point)
-    }
-
     // MARK: - Hover
 
     override func updateTrackingAreas() {

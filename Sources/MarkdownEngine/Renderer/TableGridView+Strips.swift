@@ -41,6 +41,16 @@ extension TableGridView {
         }
     }
 
+    /// Whether a click at `point` is the grid's: on its grips (on the Mac), its strips or anywhere in the table,
+    /// borders and padding included; the margins around them belong to the text.
+    func claims(_ point: CGPoint) -> Bool {
+        #if os(macOS)
+        if handle(at: point) != nil { return true }
+        #endif
+        return strip(at: point) != nil
+            || CGRect(x: Self.gutter, y: Self.topMargin, width: layout.size.width, height: layout.size.height).contains(point)
+    }
+
     /// The strip at `point` (in this view's coordinates).
     func strip(at point: CGPoint) -> TableStrip? {
         guard layout.columnWidths.isEmpty == false else { return nil }
