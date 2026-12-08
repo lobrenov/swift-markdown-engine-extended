@@ -108,7 +108,6 @@ extension NativeTextView {
 
     /// Drops every grid at once (a document switch).
     func removeAllWideTableOverlays() {
-        dropLiftedTableGrid()
         for (_, overlay) in wideTableOverlays { overlay.removeFromSuperview() }
         wideTableOverlays.removeAll()
         tableGridHeights.removeAll()

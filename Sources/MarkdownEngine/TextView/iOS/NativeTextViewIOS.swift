@@ -24,10 +24,6 @@ final class NativeTextView: UITextView {
     var onTaskMarkerMenu: ((TaskMarkerMenuRequest) -> Void)?
     /// See ``NativeTextViewWrapper/onCalloutMenu``.
     var onCalloutMenu: ((CalloutMenuRequest) -> Void)?
-    /// Fork: see ``NativeTextViewWrapper/onRightClickMenu``.
-    var onRightClickMenu: ((RightClickMenuRequest) -> Void)?
-    /// Fork: the blur under a table lifted for its menu (`liftTableGrid`).
-    var liftedTableBlur: UIView?
     /// See ``NativeTextViewWrapper/onTaskCheckboxToggle``.
     var onTaskCheckboxToggle: ((Character) -> Void)?
     /// See ``NativeTextViewWrapper/onTagClick``.
@@ -323,7 +319,7 @@ final class NativeTextView: UITextView {
         }
     }
 
-    /// Press and hold on a task box, a callout title line, a drawn image or a live table's cell opens its menu.
+    /// Press and hold on a task box, a callout title line or a drawn image opens its menu.
     func handlePress(at point: CGPoint) {
         if let onTaskMarkerMenu, let hit = taskCheckboxHit(atViewPoint: point) {
             onTaskMarkerMenu(taskMarkerMenuRequest(for: hit))
@@ -331,9 +327,6 @@ final class NativeTextView: UITextView {
             showCalloutMenu(for: hit, onCalloutMenu)
         } else if let hit = imageEmbedHit(atViewPoint: point), let menu = imageEmbedMenu(for: hit.range) {
             showImageEmbedMenu(menu, at: point)
-        } else if let cell = tableCell, let grid = cell.grid, !isFirstResponder {
-            // Fork: elsewhere in a table cell, the table's menu.
-            grid.showMenu(for: cell)
         }
     }
 
@@ -371,8 +364,6 @@ final class NativeTextView: UITextView {
         (onTaskMarkerMenu != nil && taskCheckboxHit(atViewPoint: point) != nil)
             || (onCalloutMenu != nil && calloutTitleHit(atViewPoint: point) != nil)
             || (imageEmbedMenu != nil && imageEmbedHit(atViewPoint: point) != nil)
-            // Fork: a cell without the keyboard; in the one with it, press and hold is the text's (loupe, selection).
-            || (tableCell?.grid?.host?.onRightClickMenu != nil && !isFirstResponder)
     }
 
     /// Fork: a touch on a live table's grid is the grid's: the text's own taps, presses and loupe leave it alone

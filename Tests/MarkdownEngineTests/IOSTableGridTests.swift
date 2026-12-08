@@ -161,6 +161,24 @@ struct IOSTableGridTests {
         #expect(try grid(editor).focusedCell != nil)
     }
 
+    @Test func aCaretAtATablesStartGoesToTheLineAbove() async throws {
+        let editor = try editor()
+        editor.textView.becomeFirstResponder()
+        let start = (Self.source as NSString).range(of: "| a").location
+        editor.textView.selectedRange = NSRange(location: start, length: 0)
+        await editor.settle()
+        #expect(editor.textView.selectedRange == NSRange(location: start - 1, length: 0))
+        #expect(try grid(editor).focusedCell == nil)
+    }
+
+    @Test func aCaretAtTheStartOfATableThatStartsTheDocumentGoesToItsFirstCell() async throws {
+        let editor = try editor("| a | b |\n|---|---|\n| 1 | 2 |\n")
+        editor.textView.becomeFirstResponder()
+        editor.textView.selectedRange = NSRange(location: 0, length: 0)
+        await editor.settle()
+        #expect(try grid(editor).focusedCell == CellFocus(row: 0, column: 0, selection: NSRange(location: 0, length: 0)))
+    }
+
     @Test func theProxyReachesTheFocusedCell() async throws {
         let editor = try editor()
         editor.proxy.coordinator = editor.textView.delegate as? NativeTextViewCoordinator

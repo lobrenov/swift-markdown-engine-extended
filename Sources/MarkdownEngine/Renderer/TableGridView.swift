@@ -68,10 +68,6 @@ final class TableGridView: PlatformView {
     var menuHandle: TableHandle?
     /// The open menu's Delete table is highlighted: the whole table is ringed.
     var menuRingsTable = false
-    #if os(iOS)
-    /// Fork: the cell whose press-and-hold menu is open: its row and column are ringed.
-    var menuCell: (row: Int, column: Int)?
-    #endif
     /// The grip under the pointer, whose ring fades in (`ringHandle` and `ringAlpha` follow it, and fade out after it).
     var gripHover: TableHandle?
     var ringHandle: TableHandle?
@@ -252,7 +248,6 @@ final class TableGridView: PlatformView {
         MarkdownStyler.drawTableFrame(layout, style: host.configuration.table, theme: host.configuration.theme,
                                       appearance: traitCollection)
         context.restoreGState()
-        drawMenuRings()
         drawStrips(host: host)
     }
     #endif

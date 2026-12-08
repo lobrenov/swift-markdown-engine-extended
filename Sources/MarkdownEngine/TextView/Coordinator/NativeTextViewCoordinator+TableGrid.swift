@@ -39,7 +39,18 @@ extension NativeTextViewCoordinator {
             }
         }
         // The start of the table's first line is the spot above it: typing there goes above the table.
-        if selection.length == 0, selection.location == range.location || selection.location == native.tableStartLocation(range) { return }
+        if selection.length == 0, selection.location == range.location || selection.location == native.tableStartLocation(range) {
+            #if os(iOS)
+            // Fork: on iOS a tap beside the table lands there, where the caret is the table's height: it goes to the
+            // end of the line above, or with none into the first cell.
+            if range.location > 0 {
+                textView.setSelectedRange(NSRange(location: range.location - 1, length: 0))
+            } else {
+                native.tableGrid(ordinal: ordinal)?.focus(row: 0, column: 0, selection: NSRange(location: 0, length: 0))
+            }
+            #endif
+            return
+        }
         native.focusTableCell(ordinal: ordinal, selection: selection)
     }
 }

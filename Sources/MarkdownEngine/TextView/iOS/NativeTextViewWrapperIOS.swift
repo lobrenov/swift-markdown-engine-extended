@@ -39,8 +39,6 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
     public var onTaskMarkerMenu: ((TaskMarkerMenuRequest) -> Void)?
     /// A press and hold on a callout's title line: the embedder shows the callout menu.
     public var onCalloutMenu: ((CalloutMenuRequest) -> Void)?
-    /// Fork: a press and hold on a live table's cell, with the table's menu items. The embedder draws the menu.
-    public var onRightClickMenu: ((RightClickMenuRequest) -> Void)?
     /// A tap toggled a task box from this marker, for the embedder's haptics.
     public var onTaskCheckboxToggle: ((Character) -> Void)?
     /// A tap on a drawn `#tag` (with `configuration.tags` set), with the tag as written, without `#`.
@@ -81,8 +79,7 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         onTagClick: ((String) -> Void)? = nil,
         onTaskAttributeClick: ((TaskAttributeClick) -> Void)? = nil,
         onVisibleLines: ((ClosedRange<Int>) -> Void)? = nil,
-        onTextMarkClick: ((String) -> Void)? = nil,
-        onRightClickMenu: ((RightClickMenuRequest) -> Void)? = nil   // Fork
+        onTextMarkClick: ((String) -> Void)? = nil
     ) {
         self._text = text
         self._isWikiLinkActive = isWikiLinkActive
@@ -99,7 +96,6 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         self.slashCommandProxy = slashCommandProxy
         self.onTaskMarkerMenu = onTaskMarkerMenu
         self.onCalloutMenu = onCalloutMenu
-        self.onRightClickMenu = onRightClickMenu   // Fork
         self.onTaskCheckboxToggle = onTaskCheckboxToggle
         self.keyboardBar = keyboardBar
         self.onPasteImage = onPasteImage
@@ -170,7 +166,6 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         slashCommandProxy?.coordinator = coordinator
         textView.onTaskMarkerMenu = onTaskMarkerMenu
         textView.onCalloutMenu = onCalloutMenu
-        textView.onRightClickMenu = onRightClickMenu   // Fork
         textView.onTaskCheckboxToggle = onTaskCheckboxToggle
         textView.onTagClick = onTagClick
         textView.onTextMarkClick = onTextMarkClick   // Fork
@@ -204,7 +199,6 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         slashCommandProxy?.coordinator = coordinator
         textView.onTaskMarkerMenu = onTaskMarkerMenu
         textView.onCalloutMenu = onCalloutMenu
-        textView.onRightClickMenu = onRightClickMenu   // Fork
         textView.onTaskCheckboxToggle = onTaskCheckboxToggle
         textView.onTagClick = onTagClick
         textView.onTextMarkClick = onTextMarkClick   // Fork

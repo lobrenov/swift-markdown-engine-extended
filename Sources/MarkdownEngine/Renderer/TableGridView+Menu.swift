@@ -3,9 +3,8 @@
 //  MarkdownEngine
 //
 //  Fork: a live table's menu items, which the embedder draws (`RightClickMenuRequest`), and the row and column
-//  bands they ring. On the Mac a grip's right-click sends them; on iOS a press and hold on a cell sends its row's,
-//  its column's and the table's, with its row and column ringed and the table lifted over the blurred page until
-//  the menu closes.
+//  bands they ring. On the Mac a grip's right-click sends them; on iOS the cell with the keyboard gives its row's,
+//  its column's and the table's as `TableOptions`, through `SlashCommandProxy/tableOptions`.
 //
 
 #if canImport(AppKit)
@@ -44,16 +43,11 @@ extension TableGridView {
     // MARK: - Items
 
     /// A menu action that finds the grid again (it may have been rebuilt while the menu was open) and does nothing
-    /// once the table has changed. On iOS it drops the menu's rings and lift first.
+    /// once the table has changed.
     private func action(_ body: @escaping @MainActor (TableGridView) -> Void) -> @MainActor () -> Void {
         let (ordinal, opened) = (ordinal, table)
         return { [weak host] in
             guard let grid = host?.tableGrid(ordinal: ordinal) else { return }
-            #if os(iOS)
-            grid.menuCell = nil
-            grid.setNeedsDisplay()
-            host?.dropLiftedTableGrid()
-            #endif
             if grid.table == opened { body(grid) }
         }
     }
@@ -127,12 +121,34 @@ extension TableGridView {
         structuralCommit(newTable, actionName: "Align Column")
     }
 
-    /// One undo step; the caret stays where it was.
+    /// One undo step. A cell with the keyboard keeps it, moved by an inserted or deleted row or column; a deleted
+    /// cell's goes to the cell that takes its place.
     func structuralCommit(_ newTable: MarkdownTable, change: MarkdownTable.Change = .edit, actionName: String) {
+        guard host?.tableRange(ordinal: ordinal) != nil else { return }
         host?.coalescingTableEdit = nil
         let focus = focusedCell
-        commit(newTable, change: change, actionName: actionName, beforeFocus: focus, afterFocus: focus)
+        let after = focus.map { Self.focus($0, after: change, in: newTable) }
+        commit(newTable, change: change, actionName: actionName, beforeFocus: focus, afterFocus: after)
+        if let after { self.focus(row: after.row, column: after.column, selection: after.selection) }
         needsDisplay = true
+    }
+
+    /// Where a cell's caret goes after a change: the cell moved by an insert or delete before it, else the cell in its
+    /// place (the last when it was past the end), at its end.
+    static func focus(_ focus: CellFocus, after change: MarkdownTable.Change, in table: MarkdownTable) -> CellFocus {
+        var (row, column) = (focus.row, focus.column)
+        var kept = true
+        switch change {
+        case .insertRow(let index): if row >= index { row += 1 }
+        case .deleteRow(let index):
+            if row > index { row -= 1 } else if row == index { row = min(index, table.rowCount - 1); kept = false }
+        case .insertColumn(let index): if column >= index { column += 1 }
+        case .deleteColumn(let index):
+            if column > index { column -= 1 } else if column == index { column = min(index, table.columnCount - 1); kept = false }
+        case .edit, .moveRow, .moveColumn: break
+        }
+        let end = NSRange(location: (table.cell(row: row, column: column) as NSString).length, length: 0)
+        return CellFocus(row: row, column: column, selection: kept ? focus.selection : end)
     }
 
     /// Removes the whole table, with the line break after it, as one undo step.
@@ -159,83 +175,12 @@ extension TableGridView {
         #endif
     }
 
-    #if os(iOS)
-    // MARK: - Press and hold
-
-    /// The cell's menu: its row's items, its column's, the column's alignments and Delete table. Its row and column
-    /// are ringed and the table lifted over the blurred page until the menu closes.
-    func showMenu(for editor: TableCellEditor) {
-        guard let host, let onRightClickMenu = host.onRightClickMenu, editor.column < table.columnCount else { return }
+    /// The options for a cell: its row's items, its column's, the column's alignments and Delete table.
+    func options(for editor: TableCellEditor) -> TableOptions? {
         let (row, column) = (editor.row, editor.column)
-        menuCell = (row, column)
-        setNeedsDisplay()
-        let blur = host.liftTableGrid(self)
-        // The cell's part on screen, in a table scrolled sideways.
-        var cellRect = editor.textView.convert(editor.textView.bounds, to: superview)
-        if let overlay = superview { cellRect = cellRect.intersection(overlay.bounds).isNull ? cellRect : cellRect.intersection(overlay.bounds) }
-        let anchor = (superview ?? self).convert(cellRect, to: nil)
-        let ordinal = ordinal
-        onRightClickMenu(RightClickMenuRequest(
-            sections: [rowMenuItems(row), columnMenuItems(column), alignmentMenuItems(column), [deleteTableMenuItem()]],
-            anchorRect: anchor,
-            close: { [weak host] in
-                // Only this menu's: a later menu has its own.
-                guard let host, host.liftedTableBlur === blur else { return }
-                host.dropLiftedTableGrid()
-                guard let grid = host.tableGrid(ordinal: ordinal) else { return }
-                grid.menuCell = nil
-                grid.setNeedsDisplay()
-            }
-        ))
-    }
-
-    /// The menu cell's row and column: a 2pt accent ring over an accent fill.
-    func drawMenuRings() {
-        guard let host, let menuCell else { return }
-        let configuration = host.configuration
-        let accent = (configuration.tableAccent ?? configuration.theme.link).resolved(under: traitCollection)
-        let fill = accent.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.12 : 0.07)
-        for band in [bandRect(.row(menuCell.row)), bandRect(.column(menuCell.column))].compactMap({ $0 }) {
-            let ring = UIBezierPath(roundedRect: band.insetBy(dx: 1, dy: 1), cornerRadius: 2)
-            fill.setFill()
-            ring.fill()
-            accent.setStroke()
-            ring.lineWidth = 2
-            ring.stroke()
-        }
-    }
-    #endif
-}
-
-#if os(iOS)
-extension NativeTextView {
-
-    /// Blurs the page on screen under a table's grid, which is drawn as a card over it. Returns the blur.
-    @discardableResult
-    func liftTableGrid(_ grid: TableGridView) -> UIView? {
-        dropLiftedTableGrid()
-        guard let overlay = grid.superview else { return nil }
-        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
-        let onScreen = window.map { convert($0.bounds, from: $0) } ?? bounds
-        blur.frame = onScreen.intersection(CGRect(x: bounds.minX, y: 0, width: bounds.width, height: max(contentSize.height, bounds.maxY)))
-        blur.isUserInteractionEnabled = false
-        addSubview(blur)
-        bringSubviewToFront(overlay)
-        liftedTableBlur = blur
-        // The card is the page's colour, else the system's (a page drawn behind a clear text view).
-        grid.backgroundColor = backgroundColor.flatMap { $0.cgColor.alpha > 0 ? $0 : nil } ?? .systemBackground
-        grid.layer.cornerRadius = 12
-        return blur
-    }
-
-    func dropLiftedTableGrid() {
-        guard let blur = liftedTableBlur else { return }
-        blur.removeFromSuperview()
-        liftedTableBlur = nil
-        for (_, overlay) in wideTableOverlays {
-            overlay.documentView?.backgroundColor = .clear
-            overlay.documentView?.layer.cornerRadius = 0
-        }
+        guard row < table.rowCount, column < table.columnCount else { return nil }
+        return TableOptions(row: row, columnTitle: table.cell(row: 0, column: column), rowItems: rowMenuItems(row),
+                            columnItems: columnMenuItems(column), alignmentItems: alignmentMenuItems(column),
+                            deleteTable: deleteTableMenuItem())
     }
 }
-#endif

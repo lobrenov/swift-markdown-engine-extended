@@ -74,6 +74,22 @@ public struct RightClickMenuRequest {
     public let close: @MainActor () -> Void
 }
 
+/// Fork: the options for the table cell with the keyboard (``SlashCommandProxy/tableOptions``): its row's items, its
+/// column's, the column's alignments and Delete table, each acting as the Mac's grip menus do.
+public struct TableOptions {
+    /// The cell's row; 0 is the header row.
+    public let row: Int
+    /// The text of the column's header cell, as written.
+    public let columnTitle: String
+    /// Insert above, Insert below, Delete row.
+    public let rowItems: [RightClickMenuItem]
+    /// Insert left, Insert right, Delete column.
+    public let columnItems: [RightClickMenuItem]
+    /// Align left, centre and right, the current one checked.
+    public let alignmentItems: [RightClickMenuItem]
+    public let deleteTable: RightClickMenuItem
+}
+
 /// Fork: a drawn image's `![[ ]]`, for the embedder's image actions: ``NativeTextViewWrapper/onImageEmbed`` on
 /// macOS, ``NativeTextViewWrapper/imageEmbedMenu`` on iOS.
 public struct ImageEmbedRequest {
