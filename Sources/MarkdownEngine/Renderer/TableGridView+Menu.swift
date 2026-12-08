@@ -43,10 +43,19 @@ extension TableGridView {
 
     // MARK: - Items
 
-    /// A menu action that finds the grid again: it may have been rebuilt while the menu was open.
+    /// A menu action that finds the grid again (it may have been rebuilt while the menu was open) and does nothing
+    /// once the table has changed. On iOS it drops the menu's rings and lift first.
     private func action(_ body: @escaping @MainActor (TableGridView) -> Void) -> @MainActor () -> Void {
-        let ordinal = ordinal
-        return { [weak host] in if let grid = host?.tableGrid(ordinal: ordinal) { body(grid) } }
+        let (ordinal, opened) = (ordinal, table)
+        return { [weak host] in
+            guard let grid = host?.tableGrid(ordinal: ordinal) else { return }
+            #if os(iOS)
+            grid.menuCell = nil
+            grid.setNeedsDisplay()
+            host?.dropLiftedTableGrid()
+            #endif
+            if grid.table == opened { body(grid) }
+        }
     }
 
     func rowMenuItems(_ r: Int) -> [RightClickMenuItem] {
@@ -135,10 +144,19 @@ extension TableGridView {
         let edit = TableEdit(ordinal: ordinal, location: removed.location, before: text.substring(with: removed), after: "",
                              beforeFocus: nil, afterFocus: nil, actionName: actionName)
         host.coalescingTableEdit = nil
+        #if os(iOS)
+        // Fork: the text takes the keyboard only from the table's cell that had it.
+        let hadKeyboard = focusedCell != nil
+        if hadKeyboard { _ = focusedCell.flatMap { editor(row: $0.row, column: $0.column) }?.textView.resignFirstResponder() }
+        #else
         host.window?.makeFirstResponder(host)
+        #endif
         host.replaceTableText(removed, with: "")
         host.registerTableEdit(edit)
         host.setSelectedRange(NSRange(location: min(removed.location, (host.string as NSString).length), length: 0))
+        #if os(iOS)
+        if hadKeyboard { host.becomeFirstResponder() }
+        #endif
     }
 
     #if os(iOS)
@@ -151,15 +169,20 @@ extension TableGridView {
         let (row, column) = (editor.row, editor.column)
         menuCell = (row, column)
         setNeedsDisplay()
-        host.liftTableGrid(self)
-        let anchor = editor.textView.convert(editor.textView.bounds, to: nil)
+        let blur = host.liftTableGrid(self)
+        // The cell's part on screen, in a table scrolled sideways.
+        var cellRect = editor.textView.convert(editor.textView.bounds, to: superview)
+        if let overlay = superview { cellRect = cellRect.intersection(overlay.bounds).isNull ? cellRect : cellRect.intersection(overlay.bounds) }
+        let anchor = (superview ?? self).convert(cellRect, to: nil)
         let ordinal = ordinal
         onRightClickMenu(RightClickMenuRequest(
             sections: [rowMenuItems(row), columnMenuItems(column), alignmentMenuItems(column), [deleteTableMenuItem()]],
             anchorRect: anchor,
             close: { [weak host] in
-                host?.dropLiftedTableGrid()
-                guard let grid = host?.tableGrid(ordinal: ordinal) else { return }
+                // Only this menu's: a later menu has its own.
+                guard let host, host.liftedTableBlur === blur else { return }
+                host.dropLiftedTableGrid()
+                guard let grid = host.tableGrid(ordinal: ordinal) else { return }
                 grid.menuCell = nil
                 grid.setNeedsDisplay()
             }
@@ -187,18 +210,22 @@ extension TableGridView {
 #if os(iOS)
 extension NativeTextView {
 
-    /// Blurs the visible page under a table's grid, which is drawn as a card over it.
-    func liftTableGrid(_ grid: TableGridView) {
+    /// Blurs the page on screen under a table's grid, which is drawn as a card over it. Returns the blur.
+    @discardableResult
+    func liftTableGrid(_ grid: TableGridView) -> UIView? {
         dropLiftedTableGrid()
-        guard let overlay = grid.superview else { return }
+        guard let overlay = grid.superview else { return nil }
         let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
-        blur.frame = bounds
+        let onScreen = window.map { convert($0.bounds, from: $0) } ?? bounds
+        blur.frame = onScreen.intersection(CGRect(x: bounds.minX, y: 0, width: bounds.width, height: max(contentSize.height, bounds.maxY)))
         blur.isUserInteractionEnabled = false
-        insertSubview(blur, belowSubview: overlay)
+        addSubview(blur)
+        bringSubviewToFront(overlay)
         liftedTableBlur = blur
         // The card is the page's colour, else the system's (a page drawn behind a clear text view).
         grid.backgroundColor = backgroundColor.flatMap { $0.cgColor.alpha > 0 ? $0 : nil } ?? .systemBackground
         grid.layer.cornerRadius = 12
+        return blur
     }
 
     func dropLiftedTableGrid() {

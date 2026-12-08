@@ -97,5 +97,60 @@ struct IOSTableMenuTests {
         #expect(editor.textView.liftedTableBlur == nil)
         #expect(grid.backgroundColor == .clear)
     }
+
+    @Test func anActionAfterTheTableChangedDoesNothing() async throws {
+        let editor = try editor()
+        let request = try press(editor, 1, 1)
+        try grid(editor).insertRow(at: 1)
+        await editor.settle()
+        let changed = editor.textView.string
+        try item(request, "Delete row").action()
+        await editor.settle()
+        #expect(editor.textView.string == changed)
+    }
+
+    @Test func anOldMenusCloseLeavesANewerMenuAlone() throws {
+        let editor = try editor()
+        let first = try press(editor, 1, 0)
+        _ = try press(editor, 1, 1)
+        let blur = editor.textView.liftedTableBlur
+        first.close()
+        #expect(editor.textView.liftedTableBlur === blur && blur != nil)
+        #expect(try grid(editor).menuCell?.column == 1)
+    }
+
+    @Test func anActionDropsTheRingsAndLiftAtOnce() throws {
+        let editor = try editor()
+        let request = try press(editor, 1, 1)
+        try item(request, "Insert below").action()
+        #expect(try grid(editor).menuCell == nil)
+        #expect(editor.textView.liftedTableBlur == nil)
+    }
+
+    @Test func droppingTheGridsDropsTheLift() throws {
+        let editor = try editor()
+        _ = try press(editor, 1, 1)
+        editor.textView.removeAllWideTableOverlays()
+        #expect(editor.textView.liftedTableBlur == nil)
+    }
+
+    @Test func inTheCellWithTheKeyboardPressAndHoldIsTheTexts() async throws {
+        let editor = try editor()
+        try grid(editor).focus(row: 1, column: 1)
+        await editor.settle()
+        let cell = try #require(try grid(editor).editor(row: 1, column: 1)?.textView)
+        #expect(!cell.takesPress(at: CGPoint(x: cell.bounds.midX, y: cell.bounds.midY)))
+    }
+
+    @Test func deleteTableFromACellWithoutTheKeyboardLeavesItDown() async throws {
+        let editor = try editor()
+        editor.textView.resignFirstResponder()
+        await editor.settle()
+        let request = try press(editor, 1, 1)
+        try item(request, "Delete table").action()
+        await editor.settle()
+        #expect(!editor.textView.isFirstResponder)
+        #expect(editor.textView.string == "Before\n\n\nAfter\n")
+    }
 }
 #endif

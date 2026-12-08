@@ -63,7 +63,7 @@ final class NativeTextView: UITextView {
     var isUpdatingTableGrids = false
     var pendingWideTableOverlayUpdate = false
     /// Fork: the text container width the grids were last laid out for.
-    private var tableGridWidth: CGFloat = 0
+    var tableGridWidth: CGFloat = 0
     /// Fork: a table edit is in progress (`+TableGrid`).
     var isEditingTableText = false
     /// Fork: a table cell's editor hides syntax like a read-only view until it has the keyboard.
@@ -237,11 +237,11 @@ final class NativeTextView: UITextView {
         _ = coordinator?.handleBacktab(self)
     }
 
-    /// Fork: a hardware keyboard's Tab and arrows in a table cell move as on the Mac (`TableGridView.handleKey`);
-    /// ↓ or ↑ beside a table enters it.
-    /// Fork: presses a table key took; their ends are swallowed too.
+    /// Fork: presses a table key took; their changes and ends are swallowed too.
     private var tablePresses: Set<UIPress> = []
 
+    /// Fork: a hardware keyboard's Tab and arrows in a table cell move as on the Mac (`TableGridView.handleKey`);
+    /// ↓ or ↑ beside a table enters it.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         if presses.count == 1, let press = presses.first, let key = press.key, handlesTableKey(key) {
             tablePresses.insert(press)
@@ -250,13 +250,18 @@ final class NativeTextView: UITextView {
         super.pressesBegan(presses, with: event)
     }
 
-    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {   // Fork
+        let rest = presses.subtracting(tablePresses)
+        if !rest.isEmpty { super.pressesChanged(rest, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {   // Fork
         let rest = presses.subtracting(tablePresses)
         tablePresses.subtract(presses)
         if !rest.isEmpty { super.pressesEnded(rest, with: event) }
     }
 
-    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {   // Fork
         let rest = presses.subtracting(tablePresses)
         tablePresses.subtract(presses)
         if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
@@ -326,7 +331,7 @@ final class NativeTextView: UITextView {
             showCalloutMenu(for: hit, onCalloutMenu)
         } else if let hit = imageEmbedHit(atViewPoint: point), let menu = imageEmbedMenu(for: hit.range) {
             showImageEmbedMenu(menu, at: point)
-        } else if let cell = tableCell, let grid = cell.grid {
+        } else if let cell = tableCell, let grid = cell.grid, !isFirstResponder {
             // Fork: elsewhere in a table cell, the table's menu.
             grid.showMenu(for: cell)
         }
@@ -366,7 +371,8 @@ final class NativeTextView: UITextView {
         (onTaskMarkerMenu != nil && taskCheckboxHit(atViewPoint: point) != nil)
             || (onCalloutMenu != nil && calloutTitleHit(atViewPoint: point) != nil)
             || (imageEmbedMenu != nil && imageEmbedHit(atViewPoint: point) != nil)
-            || tableCell?.grid?.host?.onRightClickMenu != nil   // Fork
+            // Fork: a cell without the keyboard; in the one with it, press and hold is the text's (loupe, selection).
+            || (tableCell?.grid?.host?.onRightClickMenu != nil && !isFirstResponder)
     }
 
     /// Fork: a touch on a live table's grid is the grid's: the text's own taps, presses and loupe leave it alone

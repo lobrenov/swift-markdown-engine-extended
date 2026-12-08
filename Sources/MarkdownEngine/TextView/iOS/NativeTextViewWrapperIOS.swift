@@ -82,7 +82,7 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         onTaskAttributeClick: ((TaskAttributeClick) -> Void)? = nil,
         onVisibleLines: ((ClosedRange<Int>) -> Void)? = nil,
         onTextMarkClick: ((String) -> Void)? = nil,
-        onRightClickMenu: ((RightClickMenuRequest) -> Void)? = nil
+        onRightClickMenu: ((RightClickMenuRequest) -> Void)? = nil   // Fork
     ) {
         self._text = text
         self._isWikiLinkActive = isWikiLinkActive
@@ -99,7 +99,7 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         self.slashCommandProxy = slashCommandProxy
         self.onTaskMarkerMenu = onTaskMarkerMenu
         self.onCalloutMenu = onCalloutMenu
-        self.onRightClickMenu = onRightClickMenu
+        self.onRightClickMenu = onRightClickMenu   // Fork
         self.onTaskCheckboxToggle = onTaskCheckboxToggle
         self.keyboardBar = keyboardBar
         self.onPasteImage = onPasteImage
@@ -170,7 +170,7 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         slashCommandProxy?.coordinator = coordinator
         textView.onTaskMarkerMenu = onTaskMarkerMenu
         textView.onCalloutMenu = onCalloutMenu
-        textView.onRightClickMenu = onRightClickMenu
+        textView.onRightClickMenu = onRightClickMenu   // Fork
         textView.onTaskCheckboxToggle = onTaskCheckboxToggle
         textView.onTagClick = onTagClick
         textView.onTextMarkClick = onTextMarkClick   // Fork
@@ -204,7 +204,7 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         slashCommandProxy?.coordinator = coordinator
         textView.onTaskMarkerMenu = onTaskMarkerMenu
         textView.onCalloutMenu = onCalloutMenu
-        textView.onRightClickMenu = onRightClickMenu
+        textView.onRightClickMenu = onRightClickMenu   // Fork
         textView.onTaskCheckboxToggle = onTaskCheckboxToggle
         textView.onTagClick = onTagClick
         textView.onTextMarkClick = onTextMarkClick   // Fork
@@ -319,6 +319,8 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
             coordinator.reportVisibleLines()
         }
         coordinator.didInitialFormatting = true
+        // Fork: the grids were just laid out at this width.
+        textView.tableGridWidth = textView.textContainer.size.width
     }
 
     private var insets: UIEdgeInsets {
