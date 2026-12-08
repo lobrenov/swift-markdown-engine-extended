@@ -20,9 +20,9 @@ struct GridHarness {
     let window: NSWindow
     private let layoutDelegate = MarkdownLayoutManagerDelegate()
 
-    init(_ text: String) {
+    init(_ text: String, configuration: MarkdownEditorConfiguration = .default) {
         _ = NSApplication.shared
-        var config = MarkdownEditorConfiguration.default
+        var config = configuration
         config.liveTables = true
         coordinator = NativeTextViewCoordinator(
             text: .constant(text), fontName: NSFont.systemFont(ofSize: 14).fontName, fontSize: 14,
@@ -444,7 +444,7 @@ struct TableGridMenuTests {
     @Test func aRowGripOffersInsertAndDelete() {
         let h = GridHarness(Self.source)
         let (menu, _) = request(h, .row(1))
-        #expect(menu.sections.map { $0.map(\.title) } == [["Insert above", "Insert below", "Delete row"]])
+        #expect(menu.sections.map { $0.map(\.title) } == [["Insert above", "Insert below", "Delete row", "Delete table"]])
         #expect(h.grid.menuHandle == .row(1))
         item(menu, "Insert below").action()
         #expect(h.grid.table.rows == [["r1", "a"], ["", ""], ["r2", "b"]])
@@ -457,7 +457,7 @@ struct TableGridMenuTests {
     @Test func theHeaderGripHasTheSameItemsAndDeletingItPromotesTheNextRow() {
         let h = GridHarness(Self.source)
         let (menu, _) = request(h, .row(0))
-        #expect(menu.sections.flatMap { $0 }.map(\.title) == ["Insert above", "Insert below", "Delete row"])
+        #expect(menu.sections.flatMap { $0 }.map(\.title) == ["Insert above", "Insert below", "Delete row", "Delete table"])
         item(menu, "Delete row").action()
         #expect(h.grid.table.header == ["r1", "a"])
         #expect(h.grid.table.rows == [["r2", "b"]])
@@ -474,7 +474,7 @@ struct TableGridMenuTests {
     @Test func aColumnGripOffersInsertDeleteAndAlignmentWithTheCurrentChecked() {
         let h = GridHarness(Self.source)
         let (menu, _) = request(h, .column(1))
-        #expect(menu.sections.map { $0.map(\.title) } == [["Insert left", "Insert right", "Delete column"],
+        #expect(menu.sections.map { $0.map(\.title) } == [["Insert left", "Insert right", "Delete column", "Delete table"],
                                                           ["Align left", "Align centre", "Align right"]])
         #expect(menu.sections[1].map(\.isChecked) == [false, false, true])
         item(menu, "Align centre").action()
@@ -484,6 +484,37 @@ struct TableGridMenuTests {
         #expect(h.grid.table.header == ["h1", "", "h2"])
         item(menu, "Delete column").action()
         #expect(h.grid.table.columnCount == 2)
+    }
+
+    @Test(arguments: [TableHandle.row(1), .column(0)])
+    func deleteTableRemovesTheTableAsOneUndoStep(handle: TableHandle) {
+        let h = GridHarness(Self.source)
+        let before = h.host.string
+        let (menu, _) = request(h, handle)
+        let delete = item(menu, "Delete table")
+        #expect(delete.isDestructive)
+        menu.close()
+        delete.action()
+        #expect(h.host.string == "Before\n\n\nAfter\n")
+        #expect(h.host.tableGrid(ordinal: 0) == nil)
+        h.host.undoManager?.undo()
+        #expect(h.host.string == before)
+        #expect(h.host.tableGrid(ordinal: 0) != nil)
+    }
+
+    @Test func highlightingDeleteTableRingsTheWholeTableUntilItLeavesOrTheMenuCloses() {
+        let h = GridHarness(Self.source)
+        let (menu, _) = request(h, .row(1))
+        let delete = item(menu, "Delete table")
+        #expect(h.grid.menuRingsTable == false)
+        delete.onHighlight?(true)
+        #expect(h.grid.menuRingsTable)
+        delete.onHighlight?(false)
+        #expect(h.grid.menuRingsTable == false)
+        delete.onHighlight?(true)
+        menu.close()
+        #expect(h.grid.menuRingsTable == false)
+        #expect(h.grid.menuHandle == nil)
     }
 
     @Test func deleteColumnOnAOneColumnTableDeletesTheTable() {

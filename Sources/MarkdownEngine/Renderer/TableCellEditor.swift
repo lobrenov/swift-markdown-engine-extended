@@ -74,6 +74,8 @@ final class TableCellEditor {
     /// The host's configuration for a cell: no tables, no embeds, no scrolling or reading column.
     func syncConfiguration(from host: NativeTextView) {
         var config = host.configuration
+        // Fork: the header row's text takes the table style's colour.
+        if row == 0, let headerText = config.table.headerText { config.theme.bodyText = headerText }
         let theme = config.theme
         let wiki = config.services.wikiLinks.fingerprint()
         config.liveTables = false

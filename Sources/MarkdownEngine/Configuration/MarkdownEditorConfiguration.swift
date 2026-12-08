@@ -120,6 +120,28 @@ public struct MarkdownEditorConfiguration: Sendable {
     public var liveTables: Bool = false
     /// Fork: the colour of a live table's selected row or column ring and its drop line; `theme.link` when nil.
     public var tableAccent: PlatformColor? = nil
+    /// Fork: the colours and corners of a table, as a live grid and as an image.
+    public var table = TableStyle()
+
+    /// Fork: a table's frame, lines and header row. Nil colours keep the theme's muted text: the frame and lines at
+    /// 50%, the header fill at 8%, the header text in body text.
+    public struct TableStyle: Sendable, Equatable {
+        /// The frame and the lines between rows and columns.
+        public var border: PlatformColor?
+        /// The header row's fill.
+        public var headerFill: PlatformColor?
+        /// The header row's text.
+        public var headerText: PlatformColor?
+        public var cornerRadius: CGFloat = 0
+
+        public init(border: PlatformColor? = nil, headerFill: PlatformColor? = nil, headerText: PlatformColor? = nil,
+                    cornerRadius: CGFloat = 0) {
+            self.border = border
+            self.headerFill = headerFill
+            self.headerText = headerText
+            self.cornerRadius = cornerRadius
+        }
+    }
     /// Fork: callouts folded or opened on screen, by title line, overriding the file's `+` or `-`.
     var calloutFoldOverrides: [String: Bool] = [:]
 

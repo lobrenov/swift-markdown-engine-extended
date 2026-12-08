@@ -47,14 +47,18 @@ public struct RightClickMenuItem {
     public let isChecked: Bool
     public let isDestructive: Bool
     public let action: @MainActor () -> Void
+    /// Call with true when the item is highlighted and false when the highlight leaves it.
+    public let onHighlight: (@MainActor (Bool) -> Void)?
 
     init(_ title: String, symbolName: String? = nil, shortcut: String? = nil, isChecked: Bool = false,
-         isDestructive: Bool = false, action: @escaping @MainActor () -> Void) {
+         isDestructive: Bool = false, onHighlight: (@MainActor (Bool) -> Void)? = nil,
+         action: @escaping @MainActor () -> Void) {
         self.title = title
         self.symbolName = symbolName
         self.shortcut = shortcut
         self.isChecked = isChecked
         self.isDestructive = isDestructive
+        self.onHighlight = onHighlight
         self.action = action
     }
 }

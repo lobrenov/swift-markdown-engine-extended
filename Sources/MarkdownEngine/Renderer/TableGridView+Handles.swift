@@ -51,8 +51,17 @@ extension TableGridView {
     func drawHandles(host: NativeTextView) {
         guard layout.columnWidths.isEmpty == false else { return }
         let gridRect = CGRect(x: Self.gutter, y: Self.topMargin, width: layout.size.width, height: layout.size.height)
-        // The hovered grip's ring fades; a selected or menu-open handle's is at full strength.
-        var rings: [(TableHandle, CGFloat)] = [selectedHandle, menuHandle].compactMap { $0 }.map { ($0, 1) }
+        // The hovered grip's ring fades; a selected or menu-open handle's is at full strength. A highlighted Delete
+        // table rings the whole table instead of the menu's handle.
+        let selected = menuRingsTable && selectedHandle == menuHandle ? nil : selectedHandle
+        var rings: [(TableHandle, CGFloat)] = [selected, menuRingsTable ? nil : menuHandle].compactMap { $0 }.map { ($0, 1) }
+        if menuRingsTable {
+            accent.setStroke()
+            let radius = max(2, host.configuration.table.cornerRadius - 1)
+            let ring = NSBezierPath(roundedRect: gridRect.insetBy(dx: 1, dy: 1), xRadius: radius, yRadius: radius)
+            ring.lineWidth = 2
+            ring.stroke()
+        }
         if let ringHandle, ringAlpha > 0, !rings.contains(where: { $0.0 == ringHandle }) { rings.append((ringHandle, ringAlpha)) }
         for (ringed, alpha) in rings {
             guard let rect = bandRect(ringed) else { continue }
@@ -121,7 +130,7 @@ extension TableGridView {
     /// Whether a click at `point` is the grid's: on its grips or anywhere in the table, borders and padding included;
     /// the margins around the grips belong to the text.
     func claims(_ point: CGPoint) -> Bool {
-        handle(at: point) != nil
+        handle(at: point) != nil || strip(at: point) != nil
             || CGRect(x: Self.gutter, y: Self.topMargin, width: layout.size.width, height: layout.size.height).contains(point)
     }
 
@@ -140,13 +149,14 @@ extension TableGridView {
     /// Shows the grips of the row and column under `point` (nil: none).
     func updateHover(atViewPoint point: CGPoint?) {
         var row: Int?, column: Int?
-        if let point, bounds.contains(point) {
+        if let point, bounds.contains(point), strip(at: point) == nil {
             let p = contentPoint(point)
             row = rowBand(p.y)
             column = columnBand(p.x)
         }
         let grip = point.flatMap { bounds.contains($0) ? handle(at: $0) : nil }
         setGripHover(grip)
+        updateStrips(atViewPoint: point)
         guard row != hoverRow || column != hoverColumn else { return }
         (hoverRow, hoverColumn) = (row, column)
         needsDisplay = true
@@ -187,6 +197,11 @@ extension TableGridView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        switch strip(at: point) {
+        case .column?: return addColumn()
+        case .row?: return addRow()
+        case nil: break
+        }
         guard let handle = handle(at: point) else { return focusNearestCell(to: point) }
         select(handle)
         // The header row can't be dragged.
@@ -278,6 +293,16 @@ extension TableGridView {
         func grid(_ body: @escaping @MainActor (TableGridView) -> Void) -> @MainActor () -> Void {
             { [weak host] in if let grid = host?.tableGrid(ordinal: ordinal) { body(grid) } }
         }
+        // Highlighted, it rings the whole table in place of the handle.
+        let deleteTableItem = RightClickMenuItem(
+            "Delete table", symbolName: "tablecells", isDestructive: true,
+            onHighlight: { [weak host] highlighted in
+                guard let grid = host?.tableGrid(ordinal: ordinal), grid.menuHandle == handle else { return }
+                grid.menuRingsTable = highlighted
+                grid.needsDisplay = true
+            },
+            action: grid { $0.deleteTable(actionName: "Delete Table") }
+        )
         let sections: [[RightClickMenuItem]]
         switch handle {
         case .row(let r):
@@ -285,6 +310,7 @@ extension TableGridView {
                 RightClickMenuItem("Insert above", symbolName: "arrow.up.to.line", action: grid { $0.insertRow(at: r) }),
                 RightClickMenuItem("Insert below", symbolName: "arrow.down.to.line", action: grid { $0.insertRow(at: r + 1) }),
                 RightClickMenuItem("Delete row", symbolName: "trash", isDestructive: true, action: grid { $0.deleteRow(r) }),
+                deleteTableItem,
             ]]
         case .column(let c):
             let current = table.alignments[c]
@@ -296,6 +322,7 @@ extension TableGridView {
                 RightClickMenuItem("Insert left", symbolName: "arrow.left.to.line", action: grid { $0.insertColumn(at: c) }),
                 RightClickMenuItem("Insert right", symbolName: "arrow.right.to.line", action: grid { $0.insertColumn(at: c + 1) }),
                 RightClickMenuItem("Delete column", symbolName: "trash", isDestructive: true, action: grid { $0.deleteColumn(c) }),
+                deleteTableItem,
             ], [
                 align("Align left", "text.alignleft", .left),
                 align("Align centre", "text.aligncenter", .center),
@@ -305,6 +332,7 @@ extension TableGridView {
         onRightClickMenu(RightClickMenuRequest(sections: sections, anchorRect: anchor, close: { [weak host] in
             guard let grid = host?.tableGrid(ordinal: ordinal), grid.menuHandle == handle else { return }
             grid.menuHandle = nil
+            grid.menuRingsTable = false
             grid.needsDisplay = true
         }))
     }

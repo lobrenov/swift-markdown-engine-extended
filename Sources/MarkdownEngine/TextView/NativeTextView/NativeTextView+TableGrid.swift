@@ -79,6 +79,9 @@ extension NativeTextView {
         undoManager?.setActionName(edit.actionName)
         if let focus = forward ? edit.afterFocus : edit.beforeFocus {
             tableGrid(ordinal: edit.ordinal)?.focus(row: focus.row, column: focus.column, selection: focus.selection)
+        } else if !(window?.firstResponder is NSTextView) {
+            // The cell that had the keyboard went with the edit: the text takes it back.
+            window?.makeFirstResponder(self)
         }
     }
 
@@ -155,13 +158,14 @@ extension NativeTextView {
             let columnLeft = breakout ? anchorInHost.x - hostBounds.minX : anchorTopLeft.x
             // The table grows with its content up to the editor's width: the text column's, or all of it in a reading
             // column, where the table starts at the column's left.
-            let available = breakout ? max(containerWidth, viewWidth - columnLeft) : containerWidth
+            // Fork: less the room the add strips take right of it.
+            let available = (breakout ? max(containerWidth, viewWidth - columnLeft) : containerWidth) - TableGridView.stripReach
             grid.update(table: table, availableWidth: available)
 
             let isWide = grid.layout.size.width - available > 0.5
             let gridHeight = grid.layout.size.height
             let (gutter, topMargin) = (TableGridView.gutter, TableGridView.topMargin)
-            let reservedHeight = gridHeight + (isWide ? strip : 0)
+            let reservedHeight = gridHeight + TableGridView.stripReach + (isWide ? strip : 0)
             let totalHeight = reservedHeight + topMargin
             let reserved = storage.attribute(.scrollableBlockTotalHeight, at: anchor.location, effectiveRange: nil) as? CGFloat
             if reserved.map({ abs($0 - reservedHeight) > 0.5 }) ?? true {
@@ -190,19 +194,21 @@ extension NativeTextView {
     }
 
     /// Shows the grips of the row and column under the pointer, from the text view's own mouse-moved events (they
-    /// reach it through the grids' overlays). True, with an open hand set, when the pointer is over a grip.
+    /// reach it through the grids' overlays). True when the pointer is over a grip, with an open hand set, or an add
+    /// strip, with an arrow.
     func updateTableGridHover(for event: NSEvent) -> Bool {
         guard configuration.liveTables, !wideTableOverlays.isEmpty else { return false }
-        var overGrip = false
+        var overGrip = false, overStrip = false
         for overlay in wideTableOverlays.values {
             guard let grid = overlay.documentView as? TableGridView, overlay.superview != nil else { continue }
             let inside = overlay.bounds.contains(overlay.convert(event.locationInWindow, from: nil))
             let point = grid.convert(event.locationInWindow, from: nil)
             grid.updateHover(atViewPoint: inside ? point : nil)
             if inside, grid.handle(at: point) != nil { overGrip = true }
+            if inside, grid.strip(at: point) != nil { overStrip = true }
         }
-        if overGrip { NSCursor.openHand.set() }
-        return overGrip
+        if overGrip { NSCursor.openHand.set() } else if overStrip { NSCursor.arrow.set() }
+        return overGrip || overStrip
     }
 
     func tableStartLocation(_ range: NSRange) -> Int { tableStart(range).location }
