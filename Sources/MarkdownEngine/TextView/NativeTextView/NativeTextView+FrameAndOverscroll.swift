@@ -112,6 +112,8 @@ extension NativeTextView {
         // fragment normalization below needs its frame and line boxes.
         var lastFragmentFrame: NSRect = .zero
         var lastFragmentLineBoxes: [CGRect] = []
+        // Fork: how far the end fragment draws below its frame.
+        var endOverhang: CGFloat = 0
         textLayoutManager.enumerateTextLayoutFragments(
             from: documentEnd,
             options: [.reverse, .ensuresLayout, .ensuresExtraLineFragment]
@@ -120,6 +122,7 @@ extension NativeTextView {
             if visited == 0 {
                 lastFragmentFrame = frame
                 lastFragmentLineBoxes = fragment.textLineFragments.map { $0.typographicBounds }
+                endOverhang = fragment.renderingSurfaceBounds.maxY - frame.height
             }
             fragmentMaxY = max(fragmentMaxY, frame.maxY)
             // Trailing block image draws below TextKit's height; count its surface extent so it scrolls.
@@ -147,6 +150,9 @@ extension NativeTextView {
         }
 
         var rawHeight = max(segmentMaxY, fragmentMaxY)
+        // Fork: after an edit above it, the end fragment's frame can still be where it was; the end segment is
+        // where it is now, so its overhang is counted from there.
+        if endOverhang > 8 { rawHeight = max(rawHeight, segmentMaxY + endOverhang) }
 
         // With a trailing "\n", the last line is TextKit's extra line fragment.
         // Its metrics follow the final newline's attributes — not the body style a
