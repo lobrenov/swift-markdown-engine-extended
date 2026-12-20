@@ -390,11 +390,22 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
     /// Returns active text-selection rectangles intersecting this fragment, in
     /// the same draw-relative coordinate system used by `drawCodeBlockBackground`.
-    func selectionRectsInDrawCoordinates(drawPoint: CGPoint, snappedY: CGFloat, snappedMaxY: CGFloat) -> [CGRect] {
+    /// Fork: each rect spans its own line, clipped to `snappedY...snappedMaxY`
+    /// (a line touching either edge takes that edge), so rects never overlap
+    /// and an even-odd fill cuts each one out once.
+    func selectionRectsInDrawCoordinates(drawPoint: CGPoint, snappedY: CGFloat, snappedMaxY: CGFloat,
+                                         scale: CGFloat? = nil) -> [CGRect] {
         guard let tlm = textLayoutManager else { return [] }
         var rects: [CGRect] = []
 
         let dx = drawPoint.x - layoutFragmentFrame.origin.x
+        let dy = drawPoint.y - layoutFragmentFrame.origin.y
+        let scale = scale ?? displayScale(of: tlm.textContainer?.textView)
+        let snap = { (y: CGFloat) in (y * scale).rounded() / scale }
+        // Line spans in container coordinates, contiguous from the fragment's top.
+        let lineSpans = textLineFragments.map { line in
+            (line.typographicBounds.minY + layoutFragmentFrame.minY)...(line.typographicBounds.maxY + layoutFragmentFrame.minY)
+        }
         let myRange = self.rangeInElement
 
         for selection in tlm.textSelections {
@@ -407,15 +418,14 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
                       let intersection = NSTextRange(location: interStart, end: interEnd) else { continue }
 
                 tlm.enumerateTextSegments(in: intersection, type: .selection, options: []) { _, segFrame, _, _ in
-                    // Expand vertically to match the bgRect's snapped span so the
-                    // even-odd cut-out is geometrically congruent with the fill.
-                    let drawRect = CGRect(
-                        x: segFrame.origin.x + dx,
-                        y: snappedY,
-                        width: segFrame.width,
-                        height: snappedMaxY - snappedY
-                    )
-                    rects.append(drawRect)
+                    let line = lineSpans.first { $0.contains(segFrame.midY) }
+                    let lineTop = line?.lowerBound ?? segFrame.minY
+                    let lineBottom = line?.upperBound ?? segFrame.maxY
+                    let top = lineTop <= layoutFragmentFrame.minY ? snappedY : max(snappedY, snap(lineTop + dy))
+                    let bottom = lineBottom >= (lineSpans.last?.upperBound ?? lineBottom)
+                        ? snappedMaxY : min(snappedMaxY, snap(lineBottom + dy))
+                    guard bottom > top else { return true }
+                    rects.append(CGRect(x: segFrame.origin.x + dx, y: top, width: segFrame.width, height: bottom - top))
                     return true
                 }
             }
