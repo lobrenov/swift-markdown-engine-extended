@@ -96,5 +96,39 @@ struct IOSUndoTests {
         #expect(undone.allSatisfy(states.contains), "undo reached \(undone.filter { !states.contains($0) })")
         #expect(undone.last == "First line.\n")
     }
+
+    // MARK: The caret after the engine's own edits are undone
+
+    private static let lines = "Boil water.\n- one\n" + String(repeating: "\nStir the pot.", count: 20)
+
+    private func undo(_ editor: IOSEditorHarness) async throws {
+        try #require(editor.textView.undoManager).undo()
+        await editor.settle()
+    }
+
+    @Test func undoingAReplacementSelectsWhatItPutBack() async throws {
+        let editor = try IOSEditorHarness(Self.lines)
+        let range = (Self.lines as NSString).range(of: "water")
+        editor.textView.selectedRange = range
+        editor.proxy.type("milk")
+        await editor.settle()
+        try await undo(editor)
+        #expect(editor.textView.string == Self.lines)
+        #expect(editor.textView.selectedRange == range)
+        try #require(editor.textView.undoManager).redo()
+        await editor.settle()
+        #expect(editor.textView.selectedRange == NSRange(location: range.location + 4, length: 0))
+    }
+
+    @Test func undoingAListContinuationPutsTheCaretBack() async throws {
+        let editor = try IOSEditorHarness(Self.lines)
+        let end = NSMaxRange((Self.lines as NSString).range(of: "- one"))
+        editor.textView.selectedRange = NSRange(location: end, length: 0)
+        await editor.type("\n")
+        #expect(editor.textView.selectedRange == NSRange(location: end + 3, length: 0))
+        try await undo(editor)
+        #expect(editor.textView.string == Self.lines)
+        #expect(editor.textView.selectedRange == NSRange(location: end, length: 0))
+    }
 }
 #endif

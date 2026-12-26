@@ -2,36 +2,37 @@
 //  NativeTextView+ListGutter.swift
 //  MarkdownEngine
 //
-//  Fork: a click in the left margin beside a gutter item (`ListStyle.gutterPrefix`) puts the caret inside its
-//  collapsed prefix, where the embedder asked for it. Without this, AppKit puts it at the line's start, which is
-//  after the zero-width run: the start of the item's content. Hit-tested against the line, not the collapsed
-//  run, whose own text-segment rects are unreliable.
+//  Fork: a click or tap in the left margin beside a gutter item (`ListStyle.gutterPrefix`) puts the caret inside
+//  its collapsed prefix, where the embedder asked for it. Without this, the text view puts it at the line's start,
+//  which is after the zero-width run: the start of the item's content. Hit-tested against the line, not the
+//  collapsed run, whose own text-segment rects are unreliable. The click is handled here; the tap is in
+//  `iOS/NativeTextViewIOS.swift`.
 //
 
-#if os(macOS)
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 
 extension NativeTextView {
-    func placeCaretInListGutterIfHit(event: NSEvent) -> Bool {
-        guard configuration.lists.gutterPrefix != nil else { return false }
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard event.clickCount == 1, mods.isEmpty,
-              let tlm = textLayoutManager, let tcs = textContentStorage,
-              let storage = textStorage, storage.length > 0 else { return false }
-        let viewPoint = convert(event.locationInWindow, from: nil)
-        let click = CGPoint(x: viewPoint.x - textContainerOrigin.x,
-                            y: viewPoint.y - textContainerOrigin.y)
+    /// The caret location for a point, in text-container coordinates, in the margin beside a gutter item's first
+    /// line; nil anywhere else.
+    func listGutterCaretLocation(at point: CGPoint) -> Int? {
+        guard configuration.lists.gutterPrefix != nil,
+              let tlm = textLayoutManager, let tcs = tlm.textContentManager,
+              let storage = optionalTextStorage, storage.length > 0 else { return nil }
         // The margin is left of the container (x < 0); fragments span the container width.
-        guard let fragment = tlm.textLayoutFragment(for: CGPoint(x: max(click.x, 0), y: click.y)) else { return false }
+        guard let fragment = tlm.textLayoutFragment(for: CGPoint(x: max(point.x, 0), y: point.y)) else { return nil }
         let fragStart = tcs.offset(from: tcs.documentRange.location, to: fragment.rangeInElement.location)
         let fragEnd = tcs.offset(from: tcs.documentRange.location, to: fragment.rangeInElement.endLocation)
-        guard fragStart != NSNotFound, fragEnd != NSNotFound, fragEnd > fragStart else { return false }
+        guard fragStart != NSNotFound, fragEnd != NSNotFound, fragEnd > fragStart else { return nil }
 
-        // The gutter belongs to the item's first line; a click anywhere above that line's bottom (including the
+        // The gutter belongs to the item's first line; a point anywhere above that line's bottom (including the
         // paragraph spacing above it) counts.
         let frame = fragment.layoutFragmentFrame
         guard let firstLine = fragment.textLineFragments.first,
-              click.y <= frame.minY + firstLine.typographicBounds.maxY else { return false }
+              point.y <= frame.minY + firstLine.typographicBounds.maxY else { return nil }
 
         var run: NSRange?
         var caretOffset = 0
@@ -42,19 +43,29 @@ extension NativeTextView {
             caretOffset = offset
             stop.pointee = true
         }
-        guard let run else { return false }
+        guard let run else { return nil }
 
         // Left of where the item's content starts is the margin.
         let contentLocal = NSMaxRange(run) - fragStart
         guard NSLocationInRange(contentLocal, firstLine.characterRange)
-                || contentLocal == NSMaxRange(firstLine.characterRange) else { return false }
+                || contentLocal == NSMaxRange(firstLine.characterRange) else { return nil }
         let contentX = frame.minX + firstLine.typographicBounds.minX
             + firstLine.locationForCharacter(at: contentLocal).x
-        guard click.x < contentX else { return false }
+        guard point.x < contentX else { return nil }
+        return min(run.location + caretOffset, storage.length)
+    }
 
+    #if os(macOS)
+    func placeCaretInListGutterIfHit(event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard event.clickCount == 1, mods.isEmpty else { return false }
+        let viewPoint = convert(event.locationInWindow, from: nil)
+        let click = CGPoint(x: viewPoint.x - textContainerOrigin.x,
+                            y: viewPoint.y - textContainerOrigin.y)
+        guard let location = listGutterCaretLocation(at: click) else { return false }
         window?.makeFirstResponder(self)
-        setSelectedRange(NSRange(location: min(run.location + caretOffset, storage.length), length: 0))
+        setSelectedRange(NSRange(location: location, length: 0))
         return true
     }
+    #endif
 }
-#endif

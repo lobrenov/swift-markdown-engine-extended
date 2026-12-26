@@ -229,6 +229,7 @@ extension UITextView {
 
     /// AppKit's `shouldChangeText(in:replacementString:)`: asks the delegate, then registers
     /// the undo of a direct `textStorage` edit, which UIKit doesn't track.
+    /// Fork: as UIKit's own text undo does, undoing selects the text it puts back and redoing puts the caret after it.
     func shouldChangeText(in range: NSRange, replacementString string: String?) -> Bool {
         if delegate?.textView?(self, shouldChangeTextIn: range, replacementText: string ?? "") == false {
             return false
@@ -241,6 +242,11 @@ extension UITextView {
         manager?.registerUndo(withTarget: self) { textView in
             guard textView.shouldChangeText(in: changed, replacementString: previous.string) else { return }
             textView.textStorage.replaceCharacters(in: changed, with: previous)
+            // Fork: the edit goes past UIKit, so the selection is placed here.
+            let redoing = ((textView as? NativeTextView)?.textUndoManager ?? textView.undoManager)?.isRedoing == true
+            textView.selectedRange = redoing
+                ? NSRange(location: changed.location + previous.length, length: 0)
+                : NSRange(location: changed.location, length: previous.length)
             textView.didChangeText()
         }
         return true

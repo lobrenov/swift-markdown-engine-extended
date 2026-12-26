@@ -478,6 +478,113 @@ struct IOSEditorInputTests {
         await editor.settle()
         #expect(markerFontSize() == revealed)
     }
+
+    // MARK: Fork: gutter items
+
+    private nonisolated static let gutterText = "Intro.\n\n* 30 min: " + String(repeating: "Simmer gently. ", count: 8)
+        + "\n* Rest.\n- 45 min: a bullet"
+
+    private func gutterEditor(_ text: String = Self.gutterText,
+                              configure: (inout MarkdownEditorConfiguration) -> Void = { _ in }) async throws
+        -> IOSEditorHarness {
+        let editor = try IOSEditorHarness(text) {
+            $0.textInsets = TextInsets(leading: 80, trailing: 16, vertical: 8)
+            $0.lists.gutterPrefix = { marker, content in
+                guard marker == "*" else { return nil }
+                guard content.hasPrefix("30 min: ") else { return ListGutterPrefix(length: 0, label: nil) }
+                return ListGutterPrefix(length: 8, label: "30 min", caretOffset: 2)
+            }
+            configure(&$0)
+        }
+        editor.textView.selectedRange = NSRange(location: 0, length: 0)
+        await editor.settle()
+        return editor
+    }
+
+    private func location(of needle: String, in editor: IOSEditorHarness) -> Int {
+        (editor.textView.string as NSString).range(of: needle).location
+    }
+
+    /// The view point `left` points left of `needle`'s first character (right of it when negative).
+    private func point(leftOf needle: String, by left: CGFloat = 30, in editor: IOSEditorHarness) throws -> CGPoint {
+        let textView = editor.textView
+        let rect = try #require(textView.layoutBridge).boundingRect(
+            forCharacterRange: NSRange(location: location(of: needle, in: editor), length: 1), in: textView.textContainer)
+        return CGPoint(x: rect.minX + textView.textContainerOrigin.x - left, y: rect.midY + textView.textContainerOrigin.y)
+    }
+
+    private func label(in editor: IOSEditorHarness) -> String? {
+        editor.textView.textStorage.attribute(.listGutterLabel, at: location(of: "* 30", in: editor),
+                                              effectiveRange: nil) as? String
+    }
+
+    @Test(arguments: [false, true])
+    func aTapInTheMarginOfAGutterItemEditsItsPrefix(keyboardUp: Bool) async throws {
+        let editor = try await gutterEditor()
+        if !keyboardUp { editor.textView.resignFirstResponder() }
+        await editor.settle()
+        #expect(label(in: editor) == "30 min")
+        let point = try point(leftOf: "Simmer", in: editor)
+        #expect(editor.textView.takesTap(at: point))
+        editor.textView.handleTap(at: point)
+        await editor.settle()
+        #expect(editor.textView.isFirstResponder)
+        #expect(editor.textView.selectedRange == NSRange(location: location(of: "* 30", in: editor) + 4, length: 0))
+        #expect(label(in: editor) == nil)
+        editor.textView.selectedRange = NSRange(location: 0, length: 0)
+        await editor.settle()
+        #expect(label(in: editor) == "30 min")
+    }
+
+    @Test func droppingTheKeyboardHidesTheGutterPrefixAgain() async throws {
+        let editor = try await gutterEditor()
+        editor.textView.handleTap(at: try point(leftOf: "Simmer", in: editor))
+        await editor.settle()
+        #expect(label(in: editor) == nil)
+        editor.textView.resignFirstResponder()
+        await editor.settle()
+        #expect(label(in: editor) == "30 min")
+    }
+
+    @Test func aTapInTheMarginOfAnUntimedItemPutsTheCaretAtItsContent() async throws {
+        let editor = try await gutterEditor()
+        editor.textView.handleTap(at: try point(leftOf: "Rest", in: editor))
+        await editor.settle()
+        #expect(editor.textView.selectedRange == NSRange(location: location(of: "Rest", in: editor), length: 0))
+    }
+
+    @Test func onlyTheMarginBesideAGutterItemsFirstLineIsTaken() async throws {
+        let editor = try await gutterEditor()
+        let first = try point(leftOf: "Simmer", in: editor)
+        let lineHeight = try #require(editor.textView.font).lineHeight
+        #expect(!editor.textView.takesTap(at: try point(leftOf: "Simmer", by: -20, in: editor)))
+        #expect(!editor.textView.takesTap(at: CGPoint(x: first.x, y: first.y + lineHeight * 1.2)))
+        #expect(!editor.textView.takesTap(at: try point(leftOf: "a bullet", in: editor)))
+    }
+
+    @Test func aMarginTapIsLeftAloneWithoutTheHookOrWhenNotEditable() async throws {
+        let plain = try await gutterEditor { $0.lists.gutterPrefix = nil }
+        #expect(!plain.textView.takesTap(at: try point(leftOf: "Simmer", in: plain)))
+        let readOnly = try await gutterEditor()
+        readOnly.textView.resignFirstResponder()
+        readOnly.textView.isEditable = false
+        await readOnly.settle()
+        let point = try point(leftOf: "Simmer", in: readOnly)
+        #expect(!readOnly.textView.takesTap(at: point))
+        readOnly.textView.handleTap(at: point)
+        await readOnly.settle()
+        #expect(label(in: readOnly) == "30 min")
+        #expect(readOnly.textView.selectedRange.location != location(of: "* 30", in: readOnly) + 4)
+    }
+
+    @Test func aTapAboveTheTextIsNotTheFirstItemsMargin() async throws {
+        let editor = try await gutterEditor("* 30 min: Serve.\nAfter")
+        editor.textView.selectedRange = NSRange(location: (editor.textView.string as NSString).length, length: 0)
+        await editor.settle()
+        let beside = try point(leftOf: "Serve", in: editor)
+        #expect(editor.textView.takesTap(at: beside))
+        #expect(!editor.textView.takesTap(at: CGPoint(x: beside.x, y: editor.textView.textContainerOrigin.y - 4)))
+    }
 }
 
 /// Fork: the iOS `isFocused` binding.

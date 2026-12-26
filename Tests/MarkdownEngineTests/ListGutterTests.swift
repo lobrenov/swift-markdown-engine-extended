@@ -257,6 +257,24 @@ struct ListGutterTests {
         #expect(attribute(.listGutterLabel, at: Self.location(of: "* 30"), in: tv) == nil)
     }
 
+    @Test("the hit test takes only the margin beside an item's first line, in container coordinates")
+    func hitTest() throws {
+        let text = "Intro.\n\n* 30 min: " + String(repeating: "Simmer gently. ", count: 8) + "\n- 45 min: a bullet\n"
+        let (_, tv, window) = makeEditor(text)
+        defer { window.contentView = nil }
+        func margin(beside needle: String, line: CGFloat = 0) throws -> CGPoint {
+            let point = try pointOfCharacter((text as NSString).range(of: needle).location, in: tv)
+            let height = try #require(tv.layoutBridge).boundingRect(
+                forCharacterRange: NSRange(location: 0, length: 1), in: try #require(tv.textContainer)).height
+            return CGPoint(x: -20, y: point.y - tv.textContainerOrigin.y + line * height)
+        }
+        let first = try margin(beside: "Simmer")
+        #expect(tv.listGutterCaretLocation(at: first) == (text as NSString).range(of: "* 30").location + 4)
+        #expect(tv.listGutterCaretLocation(at: CGPoint(x: 20, y: first.y)) == nil)
+        #expect(tv.listGutterCaretLocation(at: try margin(beside: "Simmer", line: 1)) == nil)
+        #expect(tv.listGutterCaretLocation(at: try margin(beside: "a bullet")) == nil)
+    }
+
     // MARK: Emphasized prefixes
 
     /// A leading number and unit, like `2 tbsp`.

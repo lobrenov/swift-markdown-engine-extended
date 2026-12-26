@@ -306,7 +306,7 @@ final class NativeTextView: UITextView {
     // MARK: Taps and presses
 
     /// A tap on a task box toggles it; on a drawn tag, goes to `onTagClick`; on a `[[ ]]` link, to `onLinkClick`; on a foldable callout's title row
-    /// (outside its text), folds it. Anywhere else it puts the caret there, as the tap that brings up the keyboard
+    /// (outside its text), folds it. Fork: in the margin beside a gutter item, puts the caret in its prefix. Anywhere else it puts the caret there, as the tap that brings up the keyboard
     /// must: UIKit's finds the caret's place after the focus restyles the text, which puts it at the end.
     func handleTap(at point: CGPoint) {
         if let hit = taskCheckboxHit(atViewPoint: point) {
@@ -321,7 +321,7 @@ final class NativeTextView: UITextView {
         } else if let hit = calloutTitleHit(atViewPoint: point), toggleCalloutFold(hit) {
             return
         } else {
-            let location = characterIndex(atViewPoint: point)
+            let location = listGutterTapLocation(at: point) ?? characterIndex(atViewPoint: point)   // Fork
             let mark = onTextMarkClick == nil ? nil : textMarkHit(atViewPoint: point)   // Fork
             if !isFirstResponder { becomeFirstResponder() }
             setSelectedRange(NSRange(location: location, length: 0))
@@ -340,14 +340,22 @@ final class NativeTextView: UITextView {
         }
     }
 
-    fileprivate func takesTap(at point: CGPoint) -> Bool {
+    func takesTap(at point: CGPoint) -> Bool {
         if taskCheckboxHit(atViewPoint: point) != nil { return true }
         if onTagClick != nil, tagHit(atViewPoint: point) != nil { return true }
         if onTextMarkClick != nil, textMarkHit(atViewPoint: point) != nil { return true }   // Fork
         if onTaskAttributeClick != nil, taskAttributeHit(atViewPoint: point) != nil { return true }
         if coordinator?.onLinkClick != nil, wikiLinkHit(atViewPoint: point) != nil { return true }
         if let hit = calloutTitleHit(atViewPoint: point), hit.header.fold.length == 1 { return true }
+        if listGutterTapLocation(at: point) != nil { return true }   // Fork
         return isEditable && !isFirstResponder
+    }
+
+    /// Fork: where a tap in the margin beside a gutter item puts the caret (`+ListGutter`). Above the text is the
+    /// header's, not the first item's margin.
+    private func listGutterTapLocation(at point: CGPoint) -> Int? {
+        guard isEditable, point.y >= textContainerOrigin.y else { return nil }
+        return listGutterCaretLocation(at: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y))
     }
 
     /// Fork: the target of the `[[ ]]` link whose text is under a point. While the caret touches the link (with
@@ -578,9 +586,9 @@ final class NativeTextView: UITextView {
         if textContainerInset != insets { textContainerInset = insets }
     }
 }
-/// The editor's own tap and press, which the text view's gestures wait for. The tap begins over a task box, a link or
-/// a callout title line, and anywhere while the editor doesn't have the keyboard; the press begins over a task box, a
-/// callout title line or an image. Everywhere else the text view behaves as usual.
+/// The editor's own tap and press, which the text view's gestures wait for. The tap begins over a task box, a link,
+/// a callout title line or a gutter item's margin (Fork), and anywhere while the editor doesn't have the keyboard;
+/// the press begins over a task box, a callout title line or an image. Everywhere else the text view behaves as usual.
 private final class EditorGestures: NSObject, UIGestureRecognizerDelegate {
     weak var textView: NativeTextView?
     lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
