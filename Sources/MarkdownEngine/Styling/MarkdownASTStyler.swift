@@ -94,6 +94,7 @@ enum MarkdownASTStyler {
         styleIncompleteLinkBrackets(ctx: ctx, codeRanges: codeRanges, checkboxRanges: checkboxRanges, into: &attrs)
         finishCallouts(in: blocks, ctx: ctx, into: &attrs)
         styleTextMarks(in: blocks, ctx: ctx, into: &attrs)   // Fork
+        styleBlankLines(in: blocks, ctx: ctx, into: &attrs)   // Fork
         return attrs
     }
 
@@ -459,6 +460,14 @@ enum MarkdownASTStyler {
             }
             return HeadingHelpers.textWidth(ctx.ns.substring(with: markerGroup), font: ctx.baseFont)
         }()
+        // Fork: a wider bullet slot, kerned out after the marker.
+        var slotWidth = markerWidth
+        if let width = ctx.config.lists.bulletContentIndent, gutter == nil, helpers, !item.ordered,
+           item.checkbox == nil, item.contentRange.location > NSMaxRange(item.marker) {
+            // On the marker, not the space: the caret at the text's start would sit halfway into a kern before it.
+            attrs.append((NSRange(location: NSMaxRange(item.marker) - 1, length: 1), [.kern: width - markerWidth]))
+            slotWidth = width
+        }
         let depthIndent = CGFloat(MarkdownLists.indentLevel(from: ws)) * ctx.config.lists.indentPerLevel
         let ps = NSMutableParagraphStyle()
         // Fork: a quoted item keeps the quote's geometry (#13).
@@ -524,13 +533,17 @@ enum MarkdownASTStyler {
         // doesn't change text advance, so adding it here (and only here, not to
         // firstLineHeadIndent) shifted an unchecked task's wrapped lines right
         // of its first line.
-        ps.headIndent = quoteIndent + firstIndent + depthIndent + markerWidth
+        ps.headIndent = quoteIndent + firstIndent + depthIndent + slotWidth
             + (item.checkbox != nil && !taskRevealed ? taskSlotExtra(item, markerWidth: markerWidth, ctx: ctx) : 0)
-        if gutter != nil {
-            // Fork: a gutter item sits at the body text's left edge and its label hangs in the margin;
-            // `styleListGutters` hides or reveals its marker and prefix.
-            ps.firstLineHeadIndent = 0
-            ps.headIndent = depthIndent
+        if let gutter {
+            // Fork: a gutter item's text starts where `gutterLayout` puts it; `styleListGutters` hides or reveals
+            // its marker and prefix and draws its label.
+            let x = ctx.config.lists.gutterTextIndent
+            ps.firstLineHeadIndent = x
+            ps.headIndent = x
+            if ctx.config.lists.gutterLayout == .above, gutter.label != nil {
+                ps.paragraphSpacingBefore = ctx.config.lists.gutterLabelReserve(base: ctx.baseFont)
+            }
             attrs.append((line, [.paragraphStyle: ps]))
             return
         }
@@ -543,7 +556,7 @@ enum MarkdownASTStyler {
         } else if !item.ordered {
             let syntax = NSRange(location: item.marker.location,
                                  length: item.contentRange.location - item.marker.location)
-            if NSLocationInRange(ctx.caret, syntax) { return }
+            if !ctx.config.lists.sealsBulletMarkers, NSLocationInRange(ctx.caret, syntax) { return }
             attrs.append((item.marker, [.bulletMarker: true, .foregroundColor: PlatformColor.clear]))
         } else if orderedOverlayActive, let displayNumber {
             // Hide the ENTIRE source marker (digits + dot) as one unit and paint
@@ -757,7 +770,7 @@ enum MarkdownASTStyler {
             headingPara.minimumLineHeight = lineHeight
             headingPara.maximumLineHeight = lineHeight
             headingPara.paragraphSpacingBefore = headingFont.pointSize * ctx.config.headings.topSpacingEm(for: level)
-            headingPara.paragraphSpacing = ctx.baseParagraphSpacing
+            headingPara.paragraphSpacing = ctx.config.headings.bottomSpacing ?? ctx.baseParagraphSpacing   // Fork
             attrs.append((ctx.ns.paragraphRange(for: range), [.paragraphStyle: headingPara]))
             attrs.append((range, [.font: headingFont]))
             for marker in markers {
@@ -1244,48 +1257,6 @@ enum MarkdownASTStyler {
         }
     }
 
-    // MARK: - List gutter items (Fork)
-
-    /// Fork: the embedder's gutter prefix for a plain top-level item; nil for an ordinary item.
-    static func gutterPrefix(for item: ListItem, ctx: Ctx) -> ListGutterPrefix? {
-        guard ctx.config.lists.helpersEnabled, let find = ctx.config.lists.gutterPrefix,
-              item.checkbox == nil, item.indent == 0, item.marker.length > 0,
-              item.contentRange.location > NSMaxRange(item.marker),   // not a bare marker
-              let prefix = find(ctx.ns.substring(with: item.marker), ctx.ns.substring(with: item.contentRange)),
-              prefix.length >= 0, prefix.length <= item.contentRange.length else { return nil }
-        return prefix
-    }
-
-    /// Fork: collapse each gutter item's marker and prefix to zero width and mark it with the label the layout
-    /// fragment draws in the margin and the caret offset a click in the margin selects, unless the caret or a
-    /// selection is in it: then the raw source shows.
-    private static func styleListGutters(in blocks: [BlockNode], ctx: Ctx, into attrs: inout [StyledRange]) {
-        guard ctx.config.lists.gutterPrefix != nil else { return }
-        for block in blocks where ctx.inScope(block.range) {
-            guard case .list(_, let items) = block else { continue }
-            for item in items {
-                guard let prefix = gutterPrefix(for: item, ctx: ctx) else { continue }
-                let hidden = NSRange(location: item.marker.location,
-                                     length: item.contentRange.location + prefix.length - item.marker.location)
-                guard hidden.length > 0 else { continue }
-                if NSLocationInRange(ctx.caret, hidden) || ctx.caret == NSMaxRange(hidden)
-                    || ctx.selectionIntersects(hidden) { continue }
-                let hiddenWidth = (ctx.ns.substring(with: hidden) as NSString)
-                    .size(withAttributes: [.font: ctx.inlineMarkerFont]).width
-                let caretOffset = item.contentRange.location - hidden.location
-                    + min(max(prefix.caretOffset ?? prefix.length, 0), prefix.length)
-                var hiddenAttrs: [NSAttributedString.Key: Any] = [
-                    .font: ctx.inlineMarkerFont, .foregroundColor: PlatformColor.clear, .kern: 0,
-                    .listGutterCaret: caretOffset,
-                ]
-                if let label = prefix.label { hiddenAttrs[.listGutterLabel] = label }
-                attrs.append((hidden, hiddenAttrs))
-                // Kern the run's last character back by the run's width: zero advance overall.
-                attrs.append((NSRange(location: NSMaxRange(hidden) - 1, length: 1), [.kern: -hiddenWidth]))
-            }
-        }
-    }
-
     // MARK: - Emphasized list prefixes (Fork)
 
     /// Fork: bold (and, if configured, colour) the start of an item's content that `emphasizedPrefix` measures.
@@ -1306,7 +1277,8 @@ enum MarkdownASTStyler {
         for block in blocks where ctx.inScope(block.range) {
             switch block {
             case .heading(_, let range, let markers, let inlines):
-                if !ctx.isActive(range) { shrink(markers, ctx: ctx, into: &attrs) }
+                // Fork: sealed markers never show.
+                if ctx.config.headings.sealsMarkers || !ctx.isActive(range) { shrink(markers, ctx: ctx, into: &attrs) }
                 shrinkInlineMarkers(inlines, ctx: ctx, into: &attrs)
             case .paragraph(_, let inlines), .blockquote(_, let inlines, _):
                 shrinkInlineMarkers(inlines, ctx: ctx, into: &attrs)

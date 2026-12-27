@@ -30,6 +30,8 @@ final class NativeTextView: UITextView {
     var onTagClick: ((String) -> Void)?
     /// Fork: see ``NativeTextViewWrapper/onTextMarkClick``.
     var onTextMarkClick: ((String) -> Void)?
+    /// Fork: see ``NativeTextViewWrapper/onGutterClick``.
+    var onGutterClick: ((ListGutterClick) -> Void)?
     /// See ``NativeTextViewWrapper/onTaskAttributeClick``.
     var onTaskAttributeClick: ((TaskAttributeClick) -> Void)?
     /// See ``NativeTextViewWrapper/onPasteImage``.
@@ -225,6 +227,17 @@ final class NativeTextView: UITextView {
 
     override var keyCommands: [UIKeyCommand]? {
         var commands = [UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(outdent))]
+        // Fork: ← and ⇧→ step over a sealed marker.
+        for (input, flags, move) in [
+            (UIKeyCommand.inputLeftArrow, UIKeyModifierFlags(), NativeTextViewCoordinator.SealedMove.left),
+            (UIKeyCommand.inputLeftArrow, .alternate, .left),
+            (UIKeyCommand.inputLeftArrow, .shift, .extendLeft),
+            (UIKeyCommand.inputRightArrow, .shift, .extendRight),
+        ] where coordinator?.selectionAcrossSealedRun(move, in: self) != nil {
+            let command = UIKeyCommand(input: input, modifierFlags: flags, action: #selector(sealedArrow(_:)))
+            command.wantsPriorityOverSystemBehavior = true
+            commands.append(command)
+        }
         // Only a query: the inline preview's state stays set while the caret is in a link or image's source, and
         // iOS has no fallback for ↑/↓ that nothing consumes.
         if coordinator?.completionOwner == .query {
@@ -235,6 +248,72 @@ final class NativeTextView: UITextView {
             }
         }
         return commands
+    }
+
+    /// Fork: see `keyCommands`.
+    @objc func sealedArrow(_ command: UIKeyCommand) {
+        let move: NativeTextViewCoordinator.SealedMove = command.input == UIKeyCommand.inputRightArrow ? .extendRight
+            : command.modifierFlags.contains(.shift) ? .extendLeft : .left
+        _ = coordinator?.moveAcrossSealedRun(move, byCharacter: command.modifierFlags != .alternate, in: self)
+    }
+
+    // MARK: Fork: capitals at an item's start
+
+    /// The capitalisation to go back to once the caret leaves an item's start.
+    private var capitalizationAwayFromItems: UITextAutocapitalizationType?
+
+    /// The keyboard reads the hidden marker and prefix as text before the caret (`5 min: `), so it wouldn't
+    /// capitalise an item's first letter: at its start the keyboard capitalises words.
+    func fitAutocapitalization(atItemStart: Bool) {
+        guard markedTextRange == nil else { return }
+        if atItemStart, autocapitalizationType == .sentences {
+            capitalizationAwayFromItems = autocapitalizationType
+            autocapitalizationType = .words
+        } else if !atItemStart, let original = capitalizationAwayFromItems {
+            capitalizationAwayFromItems = nil
+            autocapitalizationType = original
+        } else {
+            return
+        }
+        if isFirstResponder { reloadInputViews() }
+    }
+
+    // MARK: Fork: copying sealed markers
+
+    private func extendedCopyText() -> String? {
+        guard let coordinator else { return nil }
+        let range = coordinator.copyRange(for: selectedRange, in: self)
+        return range == selectedRange ? nil : (text as NSString).substring(with: range)
+    }
+
+    override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        composing { super.setMarkedText(markedText, selectedRange: selectedRange) }
+    }
+
+    override func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
+        composing { super.setAttributedMarkedText(markedText, selectedRange: selectedRange) }
+    }
+
+    /// Fork: composing keeps a line break before a sealed item, and passes the input hook by.
+    private func composing(_ set: () -> Void) {
+        if let coordinator, markedTextRange == nil {
+            let kept = coordinator.rangeKeepingLineBreak(self.selectedRange, in: self)
+            if kept != self.selectedRange { self.selectedRange = kept }
+        }
+        coordinator?.isComposing = true
+        defer { coordinator?.isComposing = false }
+        set()
+    }
+
+    override func copy(_ sender: Any?) {
+        guard let extended = extendedCopyText() else { return super.copy(sender) }
+        pasteboard.string = extended
+    }
+
+    override func cut(_ sender: Any?) {
+        guard isEditable, let extended = extendedCopyText() else { return super.cut(sender) }
+        pasteboard.string = extended
+        replaceCharacters(in: selectedRange, with: "")
     }
 
     @objc func outdent() {
@@ -321,7 +400,9 @@ final class NativeTextView: UITextView {
         } else if let hit = calloutTitleHit(atViewPoint: point), toggleCalloutFold(hit) {
             return
         } else {
-            let location = listGutterTapLocation(at: point) ?? characterIndex(atViewPoint: point)   // Fork
+            let gutter = listGutterTapHit(at: point)   // Fork
+            if let gutter, sendGutterClick(gutter) { return }
+            let location = gutter?.caret ?? characterIndex(atViewPoint: point)
             let mark = onTextMarkClick == nil ? nil : textMarkHit(atViewPoint: point)   // Fork
             if !isFirstResponder { becomeFirstResponder() }
             setSelectedRange(NSRange(location: location, length: 0))
@@ -347,15 +428,15 @@ final class NativeTextView: UITextView {
         if onTaskAttributeClick != nil, taskAttributeHit(atViewPoint: point) != nil { return true }
         if coordinator?.onLinkClick != nil, wikiLinkHit(atViewPoint: point) != nil { return true }
         if let hit = calloutTitleHit(atViewPoint: point), hit.header.fold.length == 1 { return true }
-        if listGutterTapLocation(at: point) != nil { return true }   // Fork
+        if listGutterTapHit(at: point) != nil { return true }   // Fork
         return isEditable && !isFirstResponder
     }
 
-    /// Fork: where a tap in the margin beside a gutter item puts the caret (`+ListGutter`). Above the text is the
-    /// header's, not the first item's margin.
-    private func listGutterTapLocation(at point: CGPoint) -> Int? {
-        guard isEditable, point.y >= textContainerOrigin.y else { return nil }
-        return listGutterCaretLocation(at: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y))
+    /// Fork: the gutter item a tap is beside (`+ListGutter`). Above the text is the header's, not the first item's,
+    /// apart from the room a label above the first line takes.
+    private func listGutterTapHit(at point: CGPoint) -> ListGutterHit? {
+        guard isEditable, point.y >= textContainerOrigin.y - leadingCalloutPadding else { return nil }
+        return listGutterHit(at: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y))
     }
 
     /// Fork: the target of the `[[ ]]` link whose text is under a point. While the caret touches the link (with
@@ -451,15 +532,25 @@ final class NativeTextView: UITextView {
            let link = LinkPaste.link(pasting: pasted, over: (text as NSString).substring(with: selectedRange)) {
             return replaceCharacters(in: selectedRange, with: link)
         }
-        guard let onPasteImage, pasteboard.hasImages || pasteboard.urls?.contains(where: \.isFileURL) == true,
-              let embed = onPasteImage(pasteboard), !embed.isEmpty else {
-            return super.paste(sender)
+        if let onPasteImage, pasteboard.hasImages || pasteboard.urls?.contains(where: \.isFileURL) == true,
+           let embed = onPasteImage(pasteboard), !embed.isEmpty {
+            let selection = selectedRange
+            let text = self.text as NSString
+            let before = selection.location > 0 && text.character(at: selection.location - 1) != 0x0A ? "\n" : ""
+            let after = NSMaxRange(selection) < text.length && text.character(at: NSMaxRange(selection)) != 0x0A ? "\n" : ""
+            return replaceCharacters(in: selection, with: before + embed + after)
         }
+        // Fork: the input hook and the sealed marker guard take a paste here, as UIKit keeps an undo for one the
+        // delegate refuses. The pasteboard is read only for them.
+        guard isEditable, let coordinator, coordinator.guardsPaste, !pasteboard.hasImages,
+              let pasted = pasteboard.string else { return super.paste(sender) }
         let selection = selectedRange
-        let text = self.text as NSString
-        let before = selection.location > 0 && text.character(at: selection.location - 1) != 0x0A ? "\n" : ""
-        let after = NSMaxRange(selection) < text.length && text.character(at: NSMaxRange(selection)) != 0x0A ? "\n" : ""
-        replaceCharacters(in: selection, with: before + embed + after)
+        coordinator.paste(pasted, in: self) { range in
+            // UIKit's own paste would take the selection, and ask the hook again.
+            guard coordinator.onTextInput != nil || range != selection else { return super.paste(sender) }
+            replaceCharacters(in: range, with: pasted)
+            undoManager?.setActionName("Paste")
+        }
     }
 
     // MARK: Keyboard bar

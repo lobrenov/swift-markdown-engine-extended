@@ -230,7 +230,7 @@ extension NativeTextView {
                 case .copy: self.copy(nil)
                 case .paste: self.paste(nil)
                 case .pasteAsPlainText:
-                    guard let pasted = NSPasteboard.general.string(forType: .string), !pasted.isEmpty else { return }
+                    guard let pasted = self.pasteboard.string(forType: .string), !pasted.isEmpty else { return }
                     self.insertPasted(pasted, replacementRange: self.selectedRange())
                 case .selectAll: self.selectAll(nil)
                 }

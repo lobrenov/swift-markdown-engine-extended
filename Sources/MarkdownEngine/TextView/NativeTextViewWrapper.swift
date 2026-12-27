@@ -186,6 +186,13 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
     public var onTagClick: ((String) -> Void)?
     /// Fork: a plain click on a span `configuration.textMarks` marked, with its id. The click also places the caret.
     public var onTextMarkClick: ((String) -> Void)?
+    /// Fork: asked before each edit the user makes (Return, Backspace, typing, pasting), except while composing
+    /// marked text. Return an edit to make in its place, as one undo step, or nil to carry on.
+    public var onTextInput: ((EditorTextInput) -> EditorTextEdit?)?
+    /// Fork: a click on a gutter item's label (`ListStyle.gutterPrefix`), in place of putting the caret there.
+    public var onGutterClick: ((ListGutterClick) -> Void)?
+    /// Fork: the caret or selection changed.
+    public var onCaretChange: (() -> Void)?
     /// Fork: a click on a drawn task attribute (a due-date or parent pill, with `configuration.taskAttributes` set).
     public var onTaskAttributeClick: ((TaskAttributeClick) -> Void)?
     /// Fork: a right-click on text that no other menu takes, in place of the system menu. The embedder draws the menu.
@@ -237,8 +244,14 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         onRightClickMenu: ((RightClickMenuRequest) -> Void)? = nil,
         onTextMenu: ((TextMenuRequest) -> Void)? = nil,
         onVisibleLines: ((ClosedRange<Int>) -> Void)? = nil,
-        onTextMarkClick: ((String) -> Void)? = nil
+        onTextMarkClick: ((String) -> Void)? = nil,
+        onTextInput: ((EditorTextInput) -> EditorTextEdit?)? = nil,
+        onGutterClick: ((ListGutterClick) -> Void)? = nil,
+        onCaretChange: (() -> Void)? = nil
     ) {
+        self.onCaretChange = onCaretChange
+        self.onTextInput = onTextInput
+        self.onGutterClick = onGutterClick
         self._text = text
         self._isWikiLinkActive = isWikiLinkActive
         self._pendingInlineReplacement = pendingInlineReplacement
@@ -528,6 +541,9 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         textView.onImageEmbed = onImageEmbed
         textView.onTagClick = onTagClick
         textView.onTextMarkClick = onTextMarkClick   // Fork
+        textView.onGutterClick = onGutterClick
+        context.coordinator.onTextInput = onTextInput
+        context.coordinator.onCaretChange = onCaretChange
         textView.onTaskAttributeClick = onTaskAttributeClick
         textView.onRightClickMenu = onRightClickMenu
         textView.onTextMenu = onTextMenu
@@ -654,8 +670,8 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         // makeNSView used to write it — an embedder settings change was inert
         // until the editor was rebuilt. Plain assignment: a tiny value struct,
         // and no rebuild is needed for it to take effect.
-        textView.configuration.lists = configuration.lists
-        context.coordinator.configuration.lists = configuration.lists
+        // Fork: a changed list or heading style restyles in place.
+        context.coordinator.restyleForListStyle(configuration, in: textView)
         // Sync registered extensions (inline spans + fenced blocks) and directives. A change alters
         // the GRAMMAR (tokens differ under the new registry), so the coordinator's parsed
         // cache must drop before the restyle — the parse-layer memos invalidate

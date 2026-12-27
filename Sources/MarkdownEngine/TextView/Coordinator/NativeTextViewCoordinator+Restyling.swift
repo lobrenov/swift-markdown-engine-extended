@@ -197,6 +197,9 @@ extension NativeTextViewCoordinator {
             tlm.ensureLayout(for: tlm.documentRange)
         }
 
+        // Fork: keep the caret out of sealed markers.
+        settleSealedCaret(in: textView)
+
         // The re-entrant textViewDidChangeSelection was suppressed for this rebuild
         // (isRebuildingDocument), so replay the one selection-derived side effect nothing
         // else runs afterwards: spell/grammar/quote toggles for the loaded caret. Also seed
@@ -501,6 +504,8 @@ extension NativeTextViewCoordinator {
         restyleTextView(textView, paragraphCandidates: paragraphs, tokens: parsed.tokens,
                         classified: parsed.classified, blocks: parsed.blocks)
         previousActiveTokenIndices = activeTokenIndices
+        // Fork: the keyboard may arrive with the caret where it was, in a sealed run.
+        settleSealedCaret(in: textView)
     }
 
     /// Width changes cannot alter non-table Markdown styling. Reuse the

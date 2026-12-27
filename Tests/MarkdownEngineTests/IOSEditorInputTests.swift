@@ -191,14 +191,16 @@ struct IOSEditorInputTests {
         let editor = try IOSEditorHarness("Shots:")
         var pasted = 0
         editor.textView.onPasteImage = { _ in pasted += 1; return "![[Pasted image.png]]" }
-        UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { _ in }
+        let pasteboard = try #require(UIPasteboard.withUniqueName())
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+        pasteboard.image = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { _ in }
+        editor.textView.pasteboard = pasteboard
         editor.textView.selectedRange = NSRange(location: 6, length: 0)
         #expect(editor.textView.canPerformAction(#selector(UIResponder.paste(_:)), withSender: nil))
         editor.textView.paste(nil)
         await editor.settle()
         #expect(pasted == 1)
         #expect(editor.text == "Shots:\n![[Pasted image.png]]")
-        UIPasteboard.general.items = []
     }
 
     @Test func aFileURLOnThePasteboardGoesToOnPasteImageAndFallsBackOnNil() async throws {
@@ -218,6 +220,27 @@ struct IOSEditorInputTests {
         editor.textView.paste(nil)
         await editor.settle()
         #expect(!editor.text.hasPrefix("![["))
+        UIPasteboard.remove(withName: pasteboard.name)
+    }
+
+    @Test("Fork — a paste the input hook takes undoes to the text before it")
+    func aPasteTheHookTakesUndoes() async throws {
+        let editor = try IOSEditorHarness("Read the docs")
+        let pasteboard = try #require(UIPasteboard.withUniqueName())
+        pasteboard.string = "one\ntwo"
+        editor.textView.pasteboard = pasteboard
+        let coordinator = try #require(editor.textView.delegate as? NativeTextViewCoordinator)
+        coordinator.onTextInput = { input in
+            EditorTextEdit(range: input.range, replacement: input.replacement.replacingOccurrences(of: "\n", with: "\n  "))
+        }
+        editor.textView.becomeFirstResponder()
+        editor.textView.selectedRange = NSRange(location: 0, length: 4)
+        editor.textView.paste(nil)
+        await editor.settle()
+        #expect(editor.text == "one\n  two the docs")
+        editor.textView.undoManager?.undo()
+        await editor.settle()
+        #expect(editor.text == "Read the docs")
         UIPasteboard.remove(withName: pasteboard.name)
     }
 

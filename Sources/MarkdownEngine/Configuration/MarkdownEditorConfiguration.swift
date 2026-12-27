@@ -439,6 +439,24 @@ public struct ListStyle: Sendable {
     public var emphasizedPrefix: (@Sendable (_ content: String) -> Int?)?
     /// Fork: the colour of `emphasizedPrefix` text; nil keeps the text colour.
     public var emphasizedPrefixColor: PlatformColor?
+    /// Fork: where gutter items draw their labels (see ``ListGutterLayout``).
+    public var gutterLayout: ListGutterLayout
+    /// Fork: the gutter label's font size as a fraction of the body font size.
+    public var gutterLabelFontScale: CGFloat
+    /// Fork: the gutter label's font weight. Digits are monospaced.
+    public var gutterLabelFontWeight: PlatformFont.Weight
+    /// Fork: the space between a label and its item's text, in points; nil is 0.75 of the label's font size.
+    public var gutterLabelGap: CGFloat?
+    /// Fork: a gutter item's marker and prefix, and the indentation of its continuation lines, never show, and
+    /// the caret and selection keep out of them. Backspace at the start of an item's text removes the whole run.
+    public var sealsGutterPrefixes: Bool
+    /// Fork: a bullet's marker never shows, and the caret and selection keep out of it.
+    public var sealsBulletMarkers: Bool
+    /// Fork: the distance from a bullet's leading edge to its text; nil is the marker's own width.
+    public var bulletContentIndent: CGFloat?
+    /// Fork: change this when `gutterPrefix` or `emphasizedPrefix` would answer differently for the same text,
+    /// and the editor restyles without being rebuilt.
+    public var revision: Int
 
     public init(
         helpersEnabled: Bool = true,
@@ -453,8 +471,24 @@ public struct ListStyle: Sendable {
         bulletSymbolScale: CGFloat = 0.4,
         gutterPrefix: (@Sendable (_ marker: String, _ content: String) -> ListGutterPrefix?)? = nil,
         emphasizedPrefix: (@Sendable (_ content: String) -> Int?)? = nil,
-        emphasizedPrefixColor: PlatformColor? = nil
+        emphasizedPrefixColor: PlatformColor? = nil,
+        gutterLayout: ListGutterLayout = .margin,
+        gutterLabelFontScale: CGFloat = 1,
+        gutterLabelFontWeight: PlatformFont.Weight = .regular,
+        gutterLabelGap: CGFloat? = nil,
+        sealsGutterPrefixes: Bool = false,
+        sealsBulletMarkers: Bool = false,
+        bulletContentIndent: CGFloat? = nil,
+        revision: Int = 0
     ) {
+        self.gutterLayout = gutterLayout
+        self.gutterLabelFontScale = gutterLabelFontScale
+        self.gutterLabelFontWeight = gutterLabelFontWeight
+        self.gutterLabelGap = gutterLabelGap
+        self.sealsGutterPrefixes = sealsGutterPrefixes
+        self.sealsBulletMarkers = sealsBulletMarkers
+        self.bulletContentIndent = bulletContentIndent
+        self.revision = revision
         self.gutterPrefix = gutterPrefix
         self.emphasizedPrefix = emphasizedPrefix
         self.emphasizedPrefixColor = emphasizedPrefixColor
@@ -473,6 +507,18 @@ public struct ListStyle: Sendable {
     public static let `default` = ListStyle()
 }
 
+/// Fork: where a gutter item's label draws (`ListStyle.gutterLayout`). In every layout the item's continuation
+/// lines and nested items line up with its text, and their leading whitespace takes no width.
+public enum ListGutterLayout: Sendable, Equatable {
+    /// In the left margin, right-aligned before the text, which starts at the body text's left edge
+    /// (give the editor room with `textInsets`).
+    case margin
+    /// Inside the item: its text and wrapped lines start at this width, and the label is right-aligned before them.
+    case indent(CGFloat)
+    /// On its own line above the item, leading-aligned.
+    case above
+}
+
 /// Fork: how a gutter item's content starts (see `ListStyle.gutterPrefix`): the UTF-16 length of a prefix to hide
 /// (0 for none), the label to draw in the margin (nil for none), and where in the prefix a click in the margin
 /// puts the caret (UTF-16 offset; nil is after the prefix).
@@ -480,8 +526,11 @@ public struct ListGutterPrefix: Sendable, Equatable {
     public var length: Int
     public var label: String?
     public var caretOffset: Int?
+    /// Draws the label in the theme's `disabledText`, for a value that isn't set.
+    public var isPlaceholder: Bool
 
-    public init(length: Int, label: String?, caretOffset: Int? = nil) {
+    public init(length: Int, label: String?, caretOffset: Int? = nil, isPlaceholder: Bool = false) {
+        self.isPlaceholder = isPlaceholder
         self.length = length
         self.label = label
         self.caretOffset = caretOffset
@@ -658,11 +707,19 @@ public struct HeadingStyle: Sendable {
     public var fontMultipliers: [CGFloat]
     /// Top spacing in `em` units per heading level (1...6).
     public var topSpacingEm: [CGFloat]
+    /// Fork: an ATX heading's `#` markers never show, and the caret and selection keep out of them.
+    public var sealsMarkers: Bool
+    /// Fork: the space below a heading in points; nil is the paragraph spacing.
+    public var bottomSpacing: CGFloat?
 
     public init(
         fontMultipliers: [CGFloat] = [2.0, 1.5, 1.17, 1.0, 0.83, 0.67],
-        topSpacingEm: [CGFloat] = [0.35, 0.30, 0.25, 0.20, 0.15, 0.10]
+        topSpacingEm: [CGFloat] = [0.35, 0.30, 0.25, 0.20, 0.15, 0.10],
+        sealsMarkers: Bool = false,
+        bottomSpacing: CGFloat? = nil
     ) {
+        self.bottomSpacing = bottomSpacing
+        self.sealsMarkers = sealsMarkers
         self.fontMultipliers = fontMultipliers
         self.topSpacingEm = topSpacingEm
     }
@@ -853,8 +910,12 @@ public struct ParagraphStyle: Sendable {
     public var spacingFactor: CGFloat
     /// Extra height (points) added to the default paragraph line height.
     public var lineHeightExtraSpacing: CGFloat
+    /// Fork: a blank line is only as tall as the font's line, and is all the space between the blocks either side:
+    /// the block above drops its paragraph spacing and a heading below drops its top spacing.
+    public var collapsesBlankLines: Bool
 
-    public init(spacingFactor: CGFloat = 0.3, lineHeightExtraSpacing: CGFloat = 2) {
+    public init(spacingFactor: CGFloat = 0.3, lineHeightExtraSpacing: CGFloat = 2, collapsesBlankLines: Bool = false) {
+        self.collapsesBlankLines = collapsesBlankLines
         self.spacingFactor = spacingFactor
         self.lineHeightExtraSpacing = lineHeightExtraSpacing
     }

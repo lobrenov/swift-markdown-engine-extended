@@ -284,6 +284,19 @@ extension NativeTextViewCoordinator {
             return out
         }
         effectiveParagraphCandidates.append(contentsOf: latexParagraphs)
+        // Fork: an edit can change which of the lines below belong to a gutter item.
+        if configuration.lists.gutterPrefix != nil, safeEditedRange.location <= fullText.length {
+            let start = fullText.lineRange(for: NSRange(location: safeEditedRange.location, length: 0)).location
+            let end = ListGutterLines.bodyEnd(after: NSMaxRange(safeEditedRange), in: fullText)
+            if end > start { effectiveParagraphCandidates.append(NSRange(location: start, length: end - start)) }
+        }
+        // Fork: a line's spacing follows whether the lines either side are blank.
+        if configuration.paragraph.collapsesBlankLines, fullText.length > 0 {
+            let first = max(min(safeEditedRange.location, fullText.length) - 1, 0)
+            let last = max(min(NSMaxRange(safeEditedRange) + 1, fullText.length - 1), 0)
+            effectiveParagraphCandidates.append(fullText.paragraphRange(for: NSRange(location: first, length: 0)))
+            effectiveParagraphCandidates.append(fullText.paragraphRange(for: NSRange(location: last, length: 0)))
+        }
         // A table renders as ONE image anchored on the block's FIRST paragraph.
         // When an edit touches any of its rows (typing in a row, or a paste
         // that merges into an existing table), the styler re-emits the anchor
@@ -378,6 +391,9 @@ extension NativeTextViewCoordinator {
     func selectionDidChange(in tv: PlatformTextView) {
         // Fork: a table cell's layout may follow its caret (a span's syntax shows or hides), once the restyle ran.
         if let onSelectionChange { DispatchQueue.main.async(execute: onSelectionChange) }
+        noteSelectionAnchor(tv.currentSelectedRange)   // Fork
+        // Fork: the embedder's caret callback, after the change in hand.
+        if let onCaretChange { DispatchQueue.main.async(execute: onCaretChange) }
         // Fork: forget auto-closed pairs the caret has left.
         if let native = tv as? NativeTextView, !native.autoPairs.isEmpty {
             native.autoPairs = MarkdownAutoPairs.keeping(native.autoPairs, selection: tv.currentSelectedRange)
@@ -441,6 +457,11 @@ extension NativeTextViewCoordinator {
         // textDidChange (whose "parse" span then O(1)-hits) — measure it so
         // the printed frame stops understating the real parse cost.
         let parsed = PerfTrace.measure("selParse") { parsedDocument(for: docText, edit: selectionEdit) }
+        // Fork: keep the caret out of sealed markers.
+        if snapSelectionOutOfSealedRuns(in: tv, text: nsText, blocks: parsed.blocks) { return }
+        #if os(iOS)
+        fitAutocapitalization(in: tv, text: nsText, blocks: parsed.blocks)
+        #endif
         let tokens = parsed.tokens
         let codeTokens = parsed.codeTokens
         let latexTokens = parsed.latexTokens
@@ -562,7 +583,7 @@ extension NativeTextViewCoordinator {
             for needle in ["- [", "* [", "+ ["]
             where nsText.range(of: needle, options: [], range: span).location != NSNotFound { return true }
             // Fork: a selection over a gutter prefix reveals it too.
-            if self.configuration.lists.gutterPrefix != nil,
+            if self.configuration.lists.gutterPrefix != nil, !self.configuration.lists.sealsGutterPrefixes,
                nsText.range(of: #"(?m)^(\d+[.)]|[-*+])[ \t]"#, options: .regularExpression, range: span).location != NSNotFound {
                 return true
             }
@@ -942,6 +963,11 @@ extension NativeTextViewCoordinator {
             return true
         }
         guard let parsed = preEditParsed else { return true }
+        // Fork: the embedder's input hook, and edits that would expose a sealed marker.
+        if let replacementString,
+           takesInput(in: textView, range: affectedCharRange, replacement: replacementString, blocks: parsed.blocks) {
+            return false
+        }
         // Fork: a typed `/`, `[[` or `![[` may open the slash or link menu.
         noteSlashCommandEdit(affectedCharRange, replacement: replacementString, in: preNS, codeTokens: parsed.codeTokens)
         defer { isOpeningSlashCommand = false }
@@ -1077,7 +1103,7 @@ extension NativeTextViewCoordinator {
     /// Fork: the marker and gutter prefix on the line at `location` when `location` is inside it or at its end:
     /// the same test the styler uses to show the raw source instead of the margin label.
     func gutterSyntaxRange(at location: Int, in text: NSString) -> NSRange? {
-        guard let find = configuration.lists.gutterPrefix else { return nil }
+        guard let find = configuration.lists.gutterPrefix, !configuration.lists.sealsGutterPrefixes else { return nil }
         let line = text.lineRange(for: NSRange(location: max(0, min(location, text.length)), length: 0))
         let lineText = text.substring(with: line) as NSString
         guard let match = Self.gutterMarkerRegex.firstMatch(

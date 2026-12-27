@@ -46,6 +46,16 @@ extension NativeTextView {
 
     override func cut(_ sender: Any?) {
         if sendSelectedImageEmbed(.cut) { return }
+        // Fork: AppKit's cut writes the general pasteboard, and would leave out a sealed marker its copy takes.
+        if isEditable, selectedRange().length > 0,
+           pasteboard != .general || (delegate as? NativeTextViewCoordinator).map({
+               $0.copyRange(for: selectedRange(), in: self) != selectedRange()
+           }) == true {
+            copy(sender)
+            delete(sender)
+            undoManager?.setActionName("Cut")
+            return
+        }
         super.cut(sender)
     }
 

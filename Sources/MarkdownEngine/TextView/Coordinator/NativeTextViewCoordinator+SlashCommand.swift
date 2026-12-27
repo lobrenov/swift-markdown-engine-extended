@@ -126,6 +126,28 @@ public final class SlashCommandProxy {
         coordinator?.inputTarget.insertSlashCommand(text, selecting: selection)
     }
 
+    /// Fork: makes `edit` in the editor's text as one undo step, keeping the attributes of the characters it keeps.
+    /// False when the editor isn't editable or the range is outside its text.
+    @discardableResult
+    public func apply(_ edit: EditorTextEdit) -> Bool {
+        guard let coordinator, let textView = coordinator.textView else { return false }
+        return coordinator.apply(edit, to: textView)
+    }
+
+    /// Fork: runs `edit`, the embedder's own change to the text view, without the input hook, the sealed marker
+    /// guards or the typing assists. `edit` registers the change's undo in the text view's undo manager; undoing it
+    /// then puts the selection back where it was, and redoing where `edit` left it. Call it only to change the text.
+    public func performEdit<Result>(_ edit: () -> Result) -> Result {
+        guard let coordinator = coordinator?.inputTarget, let textView = coordinator.textView else { return edit() }
+        let wasProgrammatic = coordinator.isProgrammaticEdit
+        coordinator.isProgrammaticEdit = true
+        defer { coordinator.isProgrammaticEdit = wasProgrammatic }
+        coordinator.keepSelection(textView.currentSelectedRange, whenRedoing: false, in: textView)
+        let result = edit()
+        coordinator.keepSelection(textView.currentSelectedRange, whenRedoing: true, in: textView)
+        return result
+    }
+
     /// Indents the selected list lines (and their children), as Tab does.
     public func indent() {
         guard let textView = coordinator?.inputTarget.textView else { return }

@@ -49,6 +49,19 @@ public final class NativeTextViewCoordinator: NSObject {
     /// the `undoManager(for:)` delegate method; kept for the most recent documents
     /// (`retainUndo(for:)`).
     var undoManagers: [String: UndoManager] = [:]
+    /// Fork: see ``NativeTextViewWrapper/onTextInput``.
+    var onTextInput: ((EditorTextInput) -> EditorTextEdit?)?
+    /// Fork: see ``NativeTextViewWrapper/onCaretChange``.
+    var onCaretChange: (() -> Void)?
+    /// Fork: a paste being inserted has been through the input hook and the sealed marker guard.
+    var hasOfferedPaste = false
+    /// Fork: marked text is being set.
+    var isComposing = false
+    /// Fork: the end a selection grows from, and the selection it was last read from (`+SealedMarkers`).
+    var selectionAnchor = 0
+    var anchoredSelection = NSRange(location: 0, length: 0)
+    /// Fork: the selection an arrow key last set across a sealed marker.
+    var extendedSelection: NSRange?
     /// Fork: textDidChange ran for the undo or redo in progress (see `undoManagerDidUndoOrRedo`).
     var sawUndoRedoTextChange = false
     /// Fork: textDidChange is being run for an undo or redo that has already finished.

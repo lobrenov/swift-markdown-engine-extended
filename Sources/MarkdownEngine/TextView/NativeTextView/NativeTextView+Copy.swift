@@ -18,14 +18,15 @@ extension NativeTextView {
     override func copy(_ sender: Any?) {
         // Fork: a selected image goes to `onImageEmbed`.
         if sendSelectedImageEmbed(.copy) { return }
-        let sel = selectedRange()
-        guard sel.length > 0 else {
+        guard selectedRange().length > 0 else {
             super.copy(sender)
             return
         }
+        // Fork: with the markers sealed, a copy of whole items takes the first one's marker too.
+        let sel = (delegate as? NativeTextViewCoordinator)?.copyRange(for: selectedRange(), in: self) ?? selectedRange()
         let raw = (string as NSString).substring(with: sel)
         MarkdownPasteboardWriter.write(markdown: raw, storageMarkdown: storageMarkdown(in: sel),
-                                       to: .general, extensions: configuration.extensions,
+                                       to: pasteboard, extensions: configuration.extensions,
                                        directives: configuration.directives,
                                        directiveSettings: configuration.directiveSettings)
     }

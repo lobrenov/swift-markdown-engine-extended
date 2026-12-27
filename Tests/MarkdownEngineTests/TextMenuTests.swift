@@ -77,6 +77,10 @@ struct TextMenuTests {
             windowNumber: rig.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
 
+    private func privatePasteboard() -> NSPasteboard {
+        NSPasteboard(name: NSPasteboard.Name("text-menu-\(UUID().uuidString)"))
+    }
+
     /// Right-clicks `needle` and returns the request `onTextMenu` got.
     private func request(on needle: String, in rig: Rig, selecting selection: NSRange? = nil) throws -> TextMenuRequest {
         var received: [TextMenuRequest] = []
@@ -363,7 +367,9 @@ struct TextMenuTests {
 
     @Test func clipboardActions() throws {
         let rig = try rig("Hello world\n")
-        let pasteboard = NSPasteboard.general
+        let pasteboard = privatePasteboard()
+        defer { pasteboard.releaseGlobally() }
+        rig.tv.pasteboard = pasteboard
         let request = try request(on: "Hello", in: rig, selecting: NSRange(location: 0, length: 5))
         request.copy()
         #expect(pasteboard.string(forType: .string) == "Hello")
@@ -383,8 +389,11 @@ struct TextMenuTests {
 
     @Test func pasteAsPlainTextIsOneUndoStep() throws {
         let rig = try rig("Hello\n")
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("abc", forType: .string)
+        let pasteboard = privatePasteboard()
+        defer { pasteboard.releaseGlobally() }
+        rig.tv.pasteboard = pasteboard
+        pasteboard.clearContents()
+        pasteboard.setString("abc", forType: .string)
         let request = try request(on: "Hello", in: rig)
         request.pasteAsPlainText()
         #expect((rig.tv.string as NSString).contains("abc"))

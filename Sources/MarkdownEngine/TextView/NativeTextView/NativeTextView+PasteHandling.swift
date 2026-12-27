@@ -35,8 +35,6 @@ extension NativeTextView {
             return
         }
 
-        let pasteboard = NSPasteboard.general
-
         if let imageEmbed = onPasteImage?(pasteboard), !imageEmbed.isEmpty {
             insertBlockEmbed(imageEmbed)
             return
@@ -103,6 +101,11 @@ extension NativeTextView {
     /// after, the next edit coalesces into it and one Cmd+Z reverts both.
     /// Fork: internal, for the text menu's paste as plain text.
     func insertPasted(_ text: String, replacementRange: NSRange) {
+        // Fork: the input hook and the sealed marker guard see a paste over the selection first.
+        if let coordinator = delegate as? NativeTextViewCoordinator, !coordinator.hasOfferedPaste,
+           replacementRange == selectedRange() {
+            return coordinator.paste(text, in: self) { insertPasted(text, replacementRange: $0) }
+        }
         breakUndoCoalescing()
         insertText(text, replacementRange: replacementRange)
         undoManager?.setActionName("Paste")
@@ -120,13 +123,16 @@ extension NativeTextView {
         // keeping its raw pipe source on screen. Add a line break so the caret
         // lands on a fresh line below and the table renders immediately.
         if endsInTableRow(prepared) { prepared += "\n" }
-        if storageForm, prepared.contains("[["),
-           let inserted = insertStorageMarkdown(prepared, replacing: sel, actionName: "Paste") {
+        guard storageForm, prepared.contains("[["), let coordinator = delegate as? NativeTextViewCoordinator else {
+            return insertPasted(prepared, replacementRange: sel)
+        }
+        // Fork: the input hook and the sealed marker guard see the links as they show; they go in with their ids
+        // when neither makes an edit of its own.
+        coordinator.paste(WikiLinkService.makeDisplayState(from: prepared).display, in: self) { range in
+            guard let inserted = insertStorageMarkdown(prepared, replacing: range, actionName: "Paste") else { return }
             setSelectedRange(NSRange(location: NSMaxRange(inserted), length: 0))
             scrollRangeToVisible(selectedRange())
-            return
         }
-        insertPasted(prepared, replacementRange: sel)
     }
 
     /// Last line looks like a `|…|` table row and no newline follows it yet.
@@ -229,7 +235,6 @@ extension NativeTextView {
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         if let undoState = validateUndoItem(item) { return undoState }
         if item.action == #selector(paste(_:)) {
-            let pasteboard = NSPasteboard.general
             if PasteboardImageReader.canPasteImage(from: pasteboard) { return true }
             // Fork: a file on the pasteboard can paste as an embed.
             if isEditable, onPasteImage != nil, PasteboardImageReader.hasFileURL(pasteboard) { return true }

@@ -95,7 +95,9 @@ struct FileDropTests {
         let tv = NativeTextView(frame: .zero)
         tv.isEditable = true
         let item = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "")
-        let general = NSPasteboard.general
+        let general = NSPasteboard(name: NSPasteboard.Name("file-drop-\(UUID().uuidString)"))
+        defer { general.releaseGlobally() }
+        tv.pasteboard = general
         general.clearContents()
         general.writeObjects([URL(fileURLWithPath: "/tmp/report.pdf") as NSURL])
         tv.onPasteImage = { _ in nil }

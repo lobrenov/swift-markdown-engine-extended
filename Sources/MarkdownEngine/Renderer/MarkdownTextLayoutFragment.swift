@@ -47,6 +47,8 @@ extension NSAttributedString.Key {
     /// Fork: Int, set across a gutter item's collapsed run: the caret offset from the run's start that a click in
     /// the margin selects.
     static let listGutterCaret = NSAttributedString.Key("ListGutterCaret")
+    /// Fork: Bool, the label at this character is a placeholder.
+    static let listGutterPlaceholder = NSAttributedString.Key("ListGutterPlaceholder")
     /// CGFloat — natural image width; presence flags block as overlay-rendered.
     static let scrollableBlockNaturalWidth = NSAttributedString.Key("ScrollableBlockNaturalWidth")
     /// Int — hash of source text; key for overlay reconcile + offset persistence.
@@ -156,7 +158,16 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         if hasListGutterLabel {
             let inset = textLayoutManager?.textContainer?.textView?.textContainerOrigin.x ?? 0
             let left = -layoutFragmentFrame.origin.x - inset
-            bounds = bounds.union(CGRect(x: left, y: bounds.minY, width: max(0, bounds.minX - left), height: bounds.height))
+            // Over the whole first line, and above it for `.above`: an item with no text yet has only hidden
+            // glyphs, whose own bounds would clip the label.
+            if let native = textLayoutManager?.textContainer?.textView as? NativeTextView,
+               let line = textLineFragments.first {
+                let lists = native.configuration.lists
+                let above = lists.gutterLayout == .above ? lists.gutterLabelReserve(base: native.baseFont) : 0
+                let top = line.typographicBounds.minY - above
+                bounds = bounds.union(CGRect(x: left, y: top, width: max(bounds.maxX - left, 120),
+                                             height: line.typographicBounds.maxY - top))
+            }
         }
         if hasCodeBlockBackground || hasThematicBreak || hasBlockquote || hasTaskCheckbox || hasCallout {
             let containerWidth = textLayoutManager?.textContainer?.size.width ?? bounds.width
@@ -940,7 +951,9 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             // reveal is caret-based and doesn't fire for selections — an earlier
             // selection-skip here drew nothing over the cleared char, which left
             // an empty slot wherever the selection anchor wasn't in the marker.)
-            let isSelected = selectionRanges.contains(where: { NSIntersectionRange($0, attrRange).length > 0 })
+            // Fork: a sealed bullet stays a bullet under a selection.
+            let isSelected = !configuration.lists.sealsBulletMarkers
+                && selectionRanges.contains(where: { NSIntersectionRange($0, attrRange).length > 0 })
             let raw = storageString.substring(with: attrRange)
             // Fork: an SF Symbol per nesting depth instead of the `•` glyph.
             let symbols = configuration.lists.bulletSymbolNames
@@ -1029,9 +1042,9 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         return found
     }
 
-    /// Fork: paint each `.listGutterLabel` right-aligned in the left margin, just before the item's content (its
-    /// collapsed run has zero width, so the run's first character sits where the content starts), in muted
-    /// monospaced digits so a column of times lines up.
+    /// Fork: paint each `.listGutterLabel` right-aligned just before the item's content (its collapsed run has zero
+    /// width, so the run's first character sits where the content starts), or with `.above` on the line over it,
+    /// in muted monospaced digits so a column of times lines up.
     private func drawListGutterLabels(at point: CGPoint, in context: CGContext) {
         guard let ts = textStorage, let range = fragmentNSRange, range.length > 0 else { return }
         guard let textView = textLayoutManager?.textContainer?.textView as? NativeTextView,
@@ -1040,19 +1053,42 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         pushGraphicsContext(context)
         defer { popGraphicsContext() }
 
-        let font = PlatformFont.monospacedDigitSystemFont(ofSize: textView.baseFont.pointSize, weight: .regular)
-        let labelAttrs: [NSAttributedString.Key: Any] = [
-            .font: font, .foregroundColor: textView.configuration.theme.mutedText,
-        ]
-        let gap = font.pointSize * 0.75
+        let lists = textView.configuration.lists
+        let theme = textView.configuration.theme
+        let font = lists.gutterLabelFont(base: textView.baseFont)
+        let gap = lists.gutterLabelGap ?? font.pointSize * 0.75
 
         ts.enumerateAttribute(.listGutterLabel, in: range, options: []) { [weak self] value, attrRange, _ in
             guard let self, let label = value as? String else { return }
             guard let pos = self.drawPosition(forDocumentCharAt: attrRange.location, point: point) else { return }
+            let isPlaceholder = ts.attribute(.listGutterPlaceholder, at: attrRange.location, effectiveRange: nil) != nil
+            let labelAttrs: [NSAttributedString.Key: Any] = [
+                .font: font, .foregroundColor: isPlaceholder ? theme.disabledText : theme.mutedText,
+            ]
             let glyph = label as NSString
-            let x = pos.x - gap - glyph.size(withAttributes: labelAttrs).width
-            glyph.draw(at: CGPoint(x: x, y: pos.baselineY - font.ascender), withAttributes: labelAttrs)
+            // An item with no text yet has only its tiny hidden run to give a baseline, which sits at the line's
+            // foot: the label takes the one typed text will have, so typing doesn't move it.
+            var baseline = pos.baselineY
+            if let line = self.textLineFragments.first, self.hasOnlyHiddenText(ts) {
+                baseline = point.y + line.typographicBounds.maxY + textView.baseFont.descender.rounded()
+            }
+            var origin = CGPoint(x: pos.x - gap - glyph.size(withAttributes: labelAttrs).width,
+                                 y: baseline - font.ascender)
+            if lists.gutterLayout == .above, let line = self.textLineFragments.first {
+                origin = CGPoint(x: pos.x, y: point.y + line.typographicBounds.minY
+                    - lists.gutterLabelReserve(base: textView.baseFont) + 2)
+            }
+            glyph.draw(at: origin, withAttributes: labelAttrs)
         }
+    }
+
+    /// Fork: whether the paragraph is a gutter item's hidden run and no other text.
+    private func hasOnlyHiddenText(_ storage: NSTextStorage) -> Bool {
+        guard let range = fragmentNSRange else { return false }
+        var run = NSRange(location: range.location, length: 0)
+        _ = storage.attribute(.listGutterCaret, at: range.location, longestEffectiveRange: &run, in: range)
+        let rest = NSRange(location: NSMaxRange(run), length: NSMaxRange(range) - NSMaxRange(run))
+        return (storage.string as NSString).substring(with: rest).allSatisfy(\.isNewline)
     }
 
     // MARK: - Task List Checkboxes

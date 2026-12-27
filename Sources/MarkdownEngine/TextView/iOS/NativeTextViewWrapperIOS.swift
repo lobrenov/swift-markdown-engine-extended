@@ -45,6 +45,13 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
     public var onTagClick: ((String) -> Void)?
     /// Fork: a tap on a span `configuration.textMarks` marked, with its id. The tap also places the caret.
     public var onTextMarkClick: ((String) -> Void)?
+    /// Fork: asked before each edit the user makes (Return, Backspace, typing, pasting), except while composing
+    /// marked text. Return an edit to make in its place, as one undo step, or nil to carry on.
+    public var onTextInput: ((EditorTextInput) -> EditorTextEdit?)?
+    /// Fork: a tap on a gutter item's label (`ListStyle.gutterPrefix`), in place of putting the caret there.
+    public var onGutterClick: ((ListGutterClick) -> Void)?
+    /// Fork: the caret or selection changed.
+    public var onCaretChange: (() -> Void)?
     /// A tap on a drawn task attribute (a due-date or parent pill, with `configuration.taskAttributes` set).
     public var onTaskAttributeClick: ((TaskAttributeClick) -> Void)?
     /// A bar above the keyboard while the editor has it (the embedder's formatting bar). It's hosted outside the
@@ -79,8 +86,14 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         onTagClick: ((String) -> Void)? = nil,
         onTaskAttributeClick: ((TaskAttributeClick) -> Void)? = nil,
         onVisibleLines: ((ClosedRange<Int>) -> Void)? = nil,
-        onTextMarkClick: ((String) -> Void)? = nil
+        onTextMarkClick: ((String) -> Void)? = nil,
+        onTextInput: ((EditorTextInput) -> EditorTextEdit?)? = nil,
+        onGutterClick: ((ListGutterClick) -> Void)? = nil,
+        onCaretChange: (() -> Void)? = nil
     ) {
+        self.onCaretChange = onCaretChange
+        self.onTextInput = onTextInput
+        self.onGutterClick = onGutterClick
         self._text = text
         self._isWikiLinkActive = isWikiLinkActive
         self.configuration = configuration
@@ -169,6 +182,9 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         textView.onTaskCheckboxToggle = onTaskCheckboxToggle
         textView.onTagClick = onTagClick
         textView.onTextMarkClick = onTextMarkClick   // Fork
+        textView.onGutterClick = onGutterClick
+        coordinator.onTextInput = onTextInput
+        coordinator.onCaretChange = onCaretChange
         textView.onTaskAttributeClick = onTaskAttributeClick
         textView.onPasteImage = onPasteImage
         textView.imageEmbedMenu = imageEmbedMenu
@@ -202,6 +218,9 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         textView.onTaskCheckboxToggle = onTaskCheckboxToggle
         textView.onTagClick = onTagClick
         textView.onTextMarkClick = onTextMarkClick   // Fork
+        textView.onGutterClick = onGutterClick
+        coordinator.onTextInput = onTextInput
+        coordinator.onCaretChange = onCaretChange
         textView.onTaskAttributeClick = onTaskAttributeClick
         textView.onPasteImage = onPasteImage
         textView.imageEmbedMenu = imageEmbedMenu
@@ -216,8 +235,8 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         if isNodeSwitch { coordinator.configuration.calloutFoldOverrides = [:] }
 
         // Input behaviour, extensions, services and theme, as the macOS wrapper syncs them.
-        textView.configuration.lists = configuration.lists
-        coordinator.configuration.lists = configuration.lists
+        // Fork: a changed list or heading style restyles in place.
+        coordinator.restyleForListStyle(configuration, in: textView)
         if configuration.extensionRegistry.fingerprint != coordinator.configuration.extensionRegistry.fingerprint {
             coordinator.configuration.extensions = configuration.extensions
             textView.configuration.extensions = configuration.extensions

@@ -143,6 +143,10 @@ final class NativeTextView: NSTextView {
     var onTagClick: ((String) -> Void)?
     /// Fork: see ``NativeTextViewWrapper/onTextMarkClick``.
     var onTextMarkClick: ((String) -> Void)?
+    /// Fork: see ``NativeTextViewWrapper/onGutterClick``.
+    var onGutterClick: ((ListGutterClick) -> Void)?
+    /// Fork: what a copy writes and a paste reads.
+    var pasteboard: NSPasteboard = .general
     /// Fork: see ``NativeTextViewWrapper/onTaskAttributeClick``.
     var onTaskAttributeClick: ((TaskAttributeClick) -> Void)?
     /// Fork: the `![[ ]]` of the selected image, and of the image whose menu is open (`ImageEmbedHits.swift`).
@@ -298,6 +302,19 @@ final class NativeTextView: NSTextView {
 
     // setMarkedText skips textDidChange, so restyle the marked paragraph to apply markdown attrs.
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        // Fork: composing keeps a line break before a sealed item, and passes the input hook by.
+        var replacementRange = replacementRange
+        let composer = delegate as? NativeTextViewCoordinator
+        if let composer, !hasMarkedText() {
+            if replacementRange.location == NSNotFound {
+                let kept = composer.rangeKeepingLineBreak(self.selectedRange(), in: self)
+                if kept != self.selectedRange() { replacementRange = kept }
+            } else {
+                replacementRange = composer.rangeKeepingLineBreak(replacementRange, in: self)
+            }
+        }
+        composer?.isComposing = true
+        defer { composer?.isComposing = false }
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         guard hasMarkedText(),
               let coord = delegate as? NativeTextViewCoordinator else { return }

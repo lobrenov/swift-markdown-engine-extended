@@ -90,6 +90,26 @@ extension NativeTextViewCoordinator: NSTextViewDelegate {
         // Fork: a table cell's keys.
         if let native = textView as? NativeTextView, let cell = native.tableCell, let grid = cell.grid,
            grid.handleCommand(commandSelector, from: cell) { return true }
+        // Fork: ← and ⇧→ step over a sealed marker.
+        let sealedMove: SealedMove? = switch commandSelector {
+        case #selector(NSResponder.moveLeft(_:)), #selector(NSResponder.moveBackward(_:)),
+             #selector(NSResponder.moveWordLeft(_:)), #selector(NSResponder.moveWordBackward(_:)): .left
+        case #selector(NSResponder.moveLeftAndModifySelection(_:)), #selector(NSResponder.moveBackwardAndModifySelection(_:)),
+             #selector(NSResponder.moveWordLeftAndModifySelection(_:)),
+             #selector(NSResponder.moveWordBackwardAndModifySelection(_:)): .extendLeft
+        case #selector(NSResponder.moveRightAndModifySelection(_:)), #selector(NSResponder.moveForwardAndModifySelection(_:)),
+             #selector(NSResponder.moveWordRightAndModifySelection(_:)),
+             #selector(NSResponder.moveWordForwardAndModifySelection(_:)): .extendRight
+        default: nil
+        }
+        let byCharacter = [
+            #selector(NSResponder.moveLeftAndModifySelection(_:)), #selector(NSResponder.moveBackwardAndModifySelection(_:)),
+            #selector(NSResponder.moveRightAndModifySelection(_:)), #selector(NSResponder.moveForwardAndModifySelection(_:)),
+        ].contains(commandSelector)
+        if let sealedMove, moveAcrossSealedRun(sealedMove, byCharacter: byCharacter, in: textView) {
+            textView.scrollRangeToVisible(textView.selectedRange())
+            return true
+        }
         if commandSelector == #selector(NSResponder.insertBacktab(_:)) {
             return handleBacktab(textView)
         }
